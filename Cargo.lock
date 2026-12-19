@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "Kget"
-version = "1.9.2"
+version = "1.9.3"
 dependencies = [
  "apple-native-keyring-store",
  "arboard",
@@ -3871,7 +3871,7 @@ dependencies = [
 
 [[package]]
 name = "kget-ffi"
-version = "1.9.2"
+version = "1.9.3"
 dependencies = [
  "Kget",
  "tempfile",
@@ -4027,8 +4027,6 @@ dependencies = [
 [[package]]
 name = "librqbit"
 version = "9.0.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4349c0f35ede576a87cc2881dc6eb286ff7a1c8fc4d1f7fef95b5c5a530a7174"
 dependencies = [
  "anyhow",
  "arc-swap",
@@ -4063,6 +4061,7 @@ dependencies = [
  "memmap2",
  "mime_guess",
  "nix 0.30.1",
+ "num-bigint",
  "parking_lot",
  "rand 0.10.3",
  "regex",

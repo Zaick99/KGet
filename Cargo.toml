@@ -1,6 +1,6 @@
 [package]
 name = "Kget"
-version = "1.9.2"
+version = "1.9.3"
 edition = "2024"
 description = "A powerful and versatile download manager and library"
 authors = ["Davi Moreira Fuzatto <davimoreiraf@gmail.com>"]
@@ -16,8 +16,13 @@ categories = ["network-programming", "command-line-utilities", "api-bindings"]
 [workspace]
 members = [".", "crates/kget-ffi"]
 default-members = ["."]
-exclude = ["fuzz"]
+exclude = ["fuzz", "vendor"]
 resolver = "3"
+
+# librqbit 9.0.1 with the fixes in vendor/librqbit/KGET-CHANGES.md: without
+# them a download stops for good once its peers have choked it.
+[patch.crates-io]
+librqbit = { path = "vendor/librqbit" }
 
 # Main library
 [lib]

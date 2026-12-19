@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use librqbit::{
     AddTorrent, AddTorrentOptions, AddTorrentResponse, ConnectionOptions, DhtSessionConfig,
-    ListenerOptions, PeerConnectionOptions, Session, SessionOptions,
+    ListOnlyResponse, ListenerOptions, PeerConnectionOptions, Session, SessionOptions,
 };
 
 use crate::config::{ProxyConfig, TorrentConfig};
@@ -52,6 +52,23 @@ const PEER_CONNECT_TIMEOUT: Duration = Duration::from_secs(4);
 /// up to an hour, so a download soon runs out of good peers and stalls.
 const PEER_SILENCE_TIMEOUT: Duration = Duration::from_secs(150);
 
+/// How long a peer may stay silent while we ask for the file list of a magnet
+/// link. No one is choked there, so a peer that says nothing is of no use, and
+/// librqbit asks only 128 at a time: with `PEER_SILENCE_TIMEOUT`, a few mute
+/// peers would keep the good ones waiting for minutes.
+const METADATA_SILENCE_TIMEOUT: Duration = Duration::from_secs(8);
+
+/// The search for the file list starts again after each of these. librqbit
+/// tries every peer only once per search, so one that was busy or out of reach
+/// the first time would otherwise never be asked again, and it has no time
+/// limit of its own: the download would stay at 0% for good.
+const METADATA_ROUNDS: [Duration; 4] = [
+    Duration::from_secs(30),
+    Duration::from_secs(60),
+    Duration::from_secs(90),
+    Duration::from_secs(120),
+];
+
 /// Peers connected or being connected to at once, per torrent.
 const PEER_LIMIT: usize = 400;
 /// librqbit's own default, kept when the system allows few open files.
@@ -63,6 +80,14 @@ fn peer_connection_options() -> PeerConnectionOptions {
     PeerConnectionOptions {
         connect_timeout: Some(PEER_CONNECT_TIMEOUT),
         read_write_timeout: Some(PEER_SILENCE_TIMEOUT),
+        ..Default::default()
+    }
+}
+
+fn metadata_peer_options() -> PeerConnectionOptions {
+    PeerConnectionOptions {
+        connect_timeout: Some(PEER_CONNECT_TIMEOUT),
+        read_write_timeout: Some(METADATA_SILENCE_TIMEOUT),
         ..Default::default()
     }
 }
@@ -285,11 +310,55 @@ async fn cancellable<T>(
     }
 }
 
+fn is_magnet(source: &str) -> bool {
+    source.to_ascii_lowercase().starts_with("magnet:")
+}
+
+/// The torrent behind `source`, without downloading its files. For a magnet
+/// link this asks the peers, in several rounds (see `METADATA_ROUNDS`).
+async fn fetch_torrent(
+    session: &Arc<Session>,
+    source: &str,
+    rounds: &[Duration],
+    cancel: &AtomicBool,
+) -> Result<ListOnlyResponse, BoxError> {
+    for round in rounds {
+        let add = add_source(source)?;
+        let opts = AddTorrentOptions {
+            list_only: true,
+            peer_opts: Some(metadata_peer_options()),
+            ..Default::default()
+        };
+        let listed = tokio::time::timeout(
+            *round,
+            cancellable(cancel, async {
+                session
+                    .add_torrent(add, Some(opts))
+                    .await
+                    .map_err(|e| BoxError::from(format!("Failed to read torrent: {e:#}")))
+            }),
+        )
+        .await;
+        match listed {
+            Ok(Ok(AddTorrentResponse::ListOnly(resp))) => return Ok(resp),
+            Ok(Ok(_)) => return Err("Torrent metadata was not returned".into()),
+            Ok(Err(e)) => return Err(e),
+            Err(_) => {}
+        }
+    }
+    let secs = rounds.iter().sum::<Duration>().as_secs();
+    Err(if is_magnet(source) {
+        format!("No peer sent the file list of this magnet link in {secs} seconds. Try again later or use another link.")
+    } else {
+        format!("The torrent file was not received in {secs} seconds")
+    }
+    .into())
+}
+
 /// `AddTorrent` for a magnet link, `http(s)://…/.torrent` URL or local file.
 fn add_source(source: &str) -> Result<AddTorrent<'static>, BoxError> {
     let lower = source.to_ascii_lowercase();
-    if lower.starts_with("magnet:") || lower.starts_with("http://") || lower.starts_with("https://")
-    {
+    if is_magnet(source) || lower.starts_with("http://") || lower.starts_with("https://") {
         Ok(AddTorrent::from_url(source.to_string()))
     } else {
         let bytes = std::fs::read(source)
@@ -299,7 +368,7 @@ fn add_source(source: &str) -> Result<AddTorrent<'static>, BoxError> {
 }
 
 /// File names and sizes of a `list_only` response, in torrent order.
-fn listed_files(resp: &librqbit::ListOnlyResponse) -> Result<FileInfoList, BoxError> {
+fn listed_files(resp: &ListOnlyResponse) -> Result<FileInfoList, BoxError> {
     let files = resp
         .info
         .iter_file_details()
@@ -601,7 +670,7 @@ impl NativeTorrentDownloader {
         };
         let mut add = add_source(&self.magnet)?;
 
-        if !self.selection.is_empty() {
+        if is_magnet(&self.magnet) || !self.selection.is_empty() {
             // Fetch the file list first (the peers seen while resolving a
             // magnet are reused), then add the torrent with only the chosen
             // files, so only they are downloaded. librqbit (9.0.1 and 9.1.0
@@ -610,28 +679,15 @@ impl NativeTorrentDownloader {
             // It is sparse where the file system allows it (KGE-111; see the
             // README and docs/DESKTOP.md).
             self.emit_status("Fetching torrent metadata from peers...");
-            let listed = cancellable(&self.cancel, async {
-                session
-                    .add_torrent(
-                        add,
-                        Some(AddTorrentOptions {
-                            list_only: true,
-                            ..Default::default()
-                        }),
-                    )
-                    .await
-                    .map_err(|e| BoxError::from(format!("Failed to add torrent: {e}")))
-            })
-            .await?;
-            let AddTorrentResponse::ListOnly(resp) = listed else {
-                return Err("Torrent metadata was not returned".into());
-            };
-            let names: Vec<String> = listed_files(&resp)?.into_iter().map(|f| f.0).collect();
-            let only = self.selection.resolve(&names)?;
-            if let Some(only) = &only {
-                self.emit_status(format!("Selected {} of {} files", only.len(), names.len()));
+            let resp = fetch_torrent(session, &self.magnet, &METADATA_ROUNDS, &self.cancel).await?;
+            if !self.selection.is_empty() {
+                let names: Vec<String> = listed_files(&resp)?.into_iter().map(|f| f.0).collect();
+                let only = self.selection.resolve(&names)?;
+                if let Some(only) = &only {
+                    self.emit_status(format!("Selected {} of {} files", only.len(), names.len()));
+                }
+                opts.only_files = only;
             }
-            opts.only_files = only;
             opts.initial_peers = Some(resp.seen_peers);
             add = AddTorrent::from_bytes(resp.torrent_bytes);
         }
@@ -964,30 +1020,9 @@ pub fn list_files_native(
         let session = Session::new_with_opts(std::env::temp_dir(), opts)
             .await
             .map_err(|e| format!("Failed to create torrent session: {}", e))?;
-        let add = add_source(source)?;
-        let listed = tokio::time::timeout(
-            Duration::from_secs(METADATA_TIMEOUT_SECS),
-            cancellable(&cancel, async {
-                session
-                    .add_torrent(
-                        add,
-                        Some(AddTorrentOptions {
-                            list_only: true,
-                            ..Default::default()
-                        }),
-                    )
-                    .await
-                    .map_err(|e| BoxError::from(format!("Failed to read torrent: {e}")))
-            }),
-        )
-        .await;
+        let listed = fetch_torrent(&session, source, &METADATA_ROUNDS, &cancel).await;
         session.stop().await;
-        match listed {
-            Ok(Ok(AddTorrentResponse::ListOnly(resp))) => listed_files(&resp),
-            Ok(Ok(_)) => Err("Torrent metadata was not returned".into()),
-            Ok(Err(e)) => Err(e),
-            Err(_) => Err("Timeout waiting for torrent metadata. No peers found.".into()),
-        }
+        listed_files(&listed?)
     })
 }
 
@@ -1009,9 +1044,6 @@ mod tests {
         }
     }
 
-    /// KGE-119: the moment librqbit has checked every byte on disk but is
-    /// still Initializing. progress_bytes == total_bytes then, and the old
-    /// fallback took that for a finished download.
     #[test]
     fn a_configured_port_is_the_only_one_tried() {
         assert_eq!(candidate_ports(Some(51413)), [51413]);
@@ -1039,6 +1071,144 @@ mod tests {
         let opts = peer_connection_options();
         assert!(opts.read_write_timeout.unwrap() > Duration::from_secs(120));
         assert!(opts.connect_timeout.unwrap() < Duration::from_secs(10));
+    }
+
+    #[test]
+    fn mute_peers_do_not_hold_up_the_file_list() {
+        let opts = metadata_peer_options();
+        assert!(opts.read_write_timeout.unwrap() <= Duration::from_secs(10));
+        assert!(opts.connect_timeout.unwrap() < Duration::from_secs(10));
+    }
+
+    /// Peers that take the connection and never say a word, as many as
+    /// librqbit asks at once. Returns their ports; they live as long as the
+    /// returned listeners.
+    async fn mute_peers(count: usize) -> Vec<tokio::net::TcpListener> {
+        let mut peers = Vec::new();
+        for _ in 0..count {
+            peers.push(tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap());
+        }
+        peers
+    }
+
+    /// A tracker that answers every announce with `ports` on this machine.
+    async fn tracker(ports: &[u16]) -> wiremock::MockServer {
+        let mut body = format!("d8:intervali1800e5:peers{}:", ports.len() * 6).into_bytes();
+        for port in ports {
+            body.extend([127, 0, 0, 1]);
+            body.extend(port.to_be_bytes());
+        }
+        body.push(b'e');
+        let server = wiremock::MockServer::start().await;
+        wiremock::Mock::given(wiremock::matchers::any())
+            .respond_with(wiremock::ResponseTemplate::new(200).set_body_bytes(body))
+            .mount(&server)
+            .await;
+        server
+    }
+
+    async fn local_session(dir: &std::path::Path) -> Arc<Session> {
+        let opts = SessionOptions {
+            dht: None,
+            persistence: None,
+            listen: Some(ListenerOptions {
+                listen_addr: ([127, 0, 0, 1], 0).into(),
+                ..Default::default()
+            }),
+            // As in a download, where silent peers are kept for long.
+            connect: Some(ConnectionOptions {
+                peer_opts: Some(peer_connection_options()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        Session::new_with_opts(dir.to_path_buf(), opts)
+            .await
+            .unwrap()
+    }
+
+    /// The only peer with the file list waits behind 128 mute ones, which is
+    /// every slot librqbit has. With the 150 s of a download this took minutes.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_magnet_gets_its_file_list_from_behind_mute_peers() {
+        let shared = tempfile::tempdir().unwrap();
+        let file = shared.path().join("free.bin");
+        std::fs::write(&file, vec![7u8; 100_000]).unwrap();
+        let torrent = librqbit::create_torrent(
+            &file,
+            Default::default(),
+            &librqbit::spawn_utils::BlockingSpawner::new(1),
+        )
+        .await
+        .unwrap();
+        let hash = torrent.info_hash().as_string();
+        let seeder = local_session(shared.path()).await;
+        let opts = AddTorrentOptions {
+            overwrite: true,
+            output_folder: Some(shared.path().to_string_lossy().into_owned()),
+            ..Default::default()
+        };
+        seeder
+            .add_torrent(
+                AddTorrent::from_bytes(torrent.as_bytes().unwrap()),
+                Some(opts),
+            )
+            .await
+            .unwrap()
+            .into_handle()
+            .unwrap()
+            .wait_until_completed()
+            .await
+            .unwrap();
+
+        let mute = mute_peers(128).await;
+        let mut ports: Vec<u16> = mute
+            .iter()
+            .map(|p| p.local_addr().unwrap().port())
+            .collect();
+        ports.push(seeder.listen_addr().unwrap().port());
+        let tracker = tracker(&ports).await;
+        let magnet = format!("magnet:?xt=urn:btih:{hash}&tr={}/announce", tracker.uri());
+
+        let dir = tempfile::tempdir().unwrap();
+        let session = local_session(dir.path()).await;
+        let found = fetch_torrent(
+            &session,
+            &magnet,
+            &[Duration::from_secs(40)],
+            &AtomicBool::new(false),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            listed_files(&found).unwrap(),
+            [("free.bin".to_string(), 100_000)]
+        );
+        session.stop().await;
+        seeder.stop().await;
+    }
+
+    /// With nobody to ask, a magnet ends with an error instead of staying at
+    /// 0% for good, after asking the tracker once per round.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_magnet_without_peers_gives_up_after_the_last_round() {
+        let dir = tempfile::tempdir().unwrap();
+        let session = local_session(dir.path()).await;
+        let mute = mute_peers(1).await;
+        let tracker = tracker(&[mute[0].local_addr().unwrap().port()]).await;
+        let magnet = format!(
+            "magnet:?xt=urn:btih:{}&tr={}/announce",
+            "0".repeat(40),
+            tracker.uri()
+        );
+        let rounds = [Duration::from_secs(1); 2];
+        let error = fetch_torrent(&session, &magnet, &rounds, &AtomicBool::new(false))
+            .await
+            .err()
+            .unwrap();
+        assert!(error.to_string().contains("in 2 seconds"), "{error}");
+        assert_eq!(tracker.received_requests().await.unwrap().len(), 2);
+        session.stop().await;
     }
 
     #[test]
@@ -1075,6 +1245,9 @@ mod tests {
         second.stop().await;
     }
 
+    /// KGE-119: the moment librqbit has checked every byte on disk but is
+    /// still Initializing. progress_bytes == total_bytes then, and the old
+    /// fallback took that for a finished download.
     #[test]
     fn the_initial_check_is_not_a_finished_download() {
         let files: FileInfoList = vec![
