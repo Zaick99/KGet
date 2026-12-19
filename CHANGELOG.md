@@ -7,6 +7,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0.html),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.9.2] - 2026-12-19
+
+### Fixed
+- **Torrents that start and then stop:** a peer that made KGet wait for a free upload slot was dropped after 10 seconds
+  of silence and retried later and later, up to an hour, so a download ran out of good peers. Connected peers may now
+  stay silent for 150 seconds; the protocol allows 2 minutes between messages.
+- **Torrents stuck at 0%:** unreachable peers held every connection slot for 10 seconds each, so a torrent with many
+  of them could wait minutes for a peer that answers. KGet now gives up on them after 4 seconds and tries up to 400
+  peers at once (128 when the system allows few open files; the limit is raised when possible).
+- **Several torrents at once:** each download from the macOS app used port 6881, so only the first one started.
+  Without a port in the settings, KGet now uses the first free one from 6881 to 6889, then any free port.
+
 ## [1.9.1] - 2026-12-18
 
 ### Added

@@ -12,8 +12,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use librqbit::{
-    AddTorrent, AddTorrentOptions, AddTorrentResponse, DhtSessionConfig, ListenerOptions, Session,
-    SessionOptions,
+    AddTorrent, AddTorrentOptions, AddTorrentResponse, ConnectionOptions, DhtSessionConfig,
+    ListenerOptions, PeerConnectionOptions, Session, SessionOptions,
 };
 
 use crate::config::{ProxyConfig, TorrentConfig};
@@ -34,6 +34,95 @@ type FileInfoList = Vec<(String, u64)>;
 const METADATA_TIMEOUT_SECS: u64 = 120;
 const PROGRESS_UPDATE_INTERVAL_MS: u64 = 1000;
 const PROGRESS_EMIT_THRESHOLD: f32 = 5.0;
+
+/// Ports tried, in order, when the user did not pick one. Every torrent may run
+/// in its own process (the macOS app starts one per download), so the first
+/// port is often taken by another download.
+const DEFAULT_PORTS: std::ops::RangeInclusive<u16> = 6881..=6889;
+
+/// How long to wait for a peer to accept a connection. Most peers trackers and
+/// the DHT return are unreachable and never answer; librqbit's default of 10 s
+/// lets them hold every connection slot while reachable peers wait in line.
+const PEER_CONNECT_TIMEOUT: Duration = Duration::from_secs(4);
+
+/// How long a connected peer may stay silent. Peers make us wait for a free
+/// upload slot ("choke") and send nothing meanwhile, often for 30 s or more;
+/// the protocol only asks for a keep-alive every 2 minutes. librqbit's default
+/// of 10 s drops them while we wait, then retries after 10 s, 1 min, 6 min and
+/// up to an hour, so a download soon runs out of good peers and stalls.
+const PEER_SILENCE_TIMEOUT: Duration = Duration::from_secs(150);
+
+/// Peers connected or being connected to at once, per torrent.
+const PEER_LIMIT: usize = 400;
+/// librqbit's own default, kept when the system allows few open files.
+const PEER_LIMIT_FEW_FILES: usize = 128;
+/// Open files wanted for `PEER_LIMIT` peers plus the files of the torrent.
+const WANTED_OPEN_FILES: u64 = 4096;
+
+fn peer_connection_options() -> PeerConnectionOptions {
+    PeerConnectionOptions {
+        connect_timeout: Some(PEER_CONNECT_TIMEOUT),
+        read_write_timeout: Some(PEER_SILENCE_TIMEOUT),
+        ..Default::default()
+    }
+}
+
+/// Ports to try for incoming peers; 0 lets the system choose.
+fn candidate_ports(configured: Option<u16>) -> Vec<u16> {
+    match configured {
+        Some(port) => vec![port],
+        None => DEFAULT_PORTS.chain([0]).collect(),
+    }
+}
+
+/// Whether both TCP (peers) and UDP (DHT) can use `port` right now.
+fn port_is_free(port: u16) -> bool {
+    let addr = (std::net::Ipv4Addr::UNSPECIFIED, port);
+    std::net::TcpListener::bind(addr).is_ok() && std::net::UdpSocket::bind(addr).is_ok()
+}
+
+/// Raise the soft limit of open files towards `WANTED_OPEN_FILES` and return
+/// the limit now in force (`None` = unknown). Apps started by launchd on macOS
+/// get only 256, which `PEER_LIMIT` connections would exhaust.
+#[cfg(unix)]
+fn raise_open_files_limit() -> Option<u64> {
+    let mut limit = libc::rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+    // SAFETY: `limit` is a valid rlimit that outlives both calls.
+    unsafe {
+        if libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) != 0 {
+            return None;
+        }
+        let wanted = limit.rlim_max.min(WANTED_OPEN_FILES as libc::rlim_t);
+        if limit.rlim_cur < wanted {
+            let raised = libc::rlimit {
+                rlim_cur: wanted,
+                rlim_max: limit.rlim_max,
+            };
+            if libc::setrlimit(libc::RLIMIT_NOFILE, &raised) == 0 {
+                limit = raised;
+            }
+        }
+    }
+    #[allow(clippy::unnecessary_cast)] // rlim_t is not u64 on every Unix
+    Some(limit.rlim_cur as u64)
+}
+
+/// Sockets do not count against a small per-process limit here.
+#[cfg(not(unix))]
+fn raise_open_files_limit() -> Option<u64> {
+    Some(WANTED_OPEN_FILES)
+}
+
+/// Peers to allow with `open_files` files available to the process.
+fn peer_limit(open_files: Option<u64>) -> usize {
+    match open_files {
+        Some(n) if n >= 2 * PEER_LIMIT as u64 => PEER_LIMIT,
+        _ => PEER_LIMIT_FEW_FILES,
+    }
+}
 
 /// librqbit 9 combines DHT enablement and persistence under one option. KGet
 /// keeps its sessions ephemeral, while still honouring the user's DHT and port
@@ -463,23 +552,41 @@ impl NativeTorrentDownloader {
     ) -> Result<Arc<Session>, BoxError> {
         self.emit_status("Initializing BitTorrent session...");
 
-        let port = self.config.port.unwrap_or(6881);
-        let opts = SessionOptions {
-            dht: dht_options(self.config.dht_enabled, Some(port)),
-            persistence: None,
-            // Only map ports automatically when the user did not pick one.
-            listen: Some(ListenerOptions {
-                listen_addr: ([0, 0, 0, 0], port).into(),
-                enable_upnp_port_forwarding: self.config.port.is_none(),
+        let peer_limit = peer_limit(raise_open_files_limit());
+        let ports = candidate_ports(self.config.port);
+        let mut last_error = None;
+        for (i, &port) in ports.iter().enumerate() {
+            // Another KGet process may take the port between this check and the
+            // session start, so a failure there also moves on to the next one.
+            let is_last = i + 1 == ports.len();
+            if !is_last && !port_is_free(port) {
+                continue;
+            }
+            let opts = SessionOptions {
+                dht: dht_options(self.config.dht_enabled, Some(port)),
+                persistence: None,
+                // Only map ports automatically when the user did not pick one.
+                listen: Some(ListenerOptions {
+                    listen_addr: ([0, 0, 0, 0], port).into(),
+                    enable_upnp_port_forwarding: self.config.port.is_none(),
+                    ..Default::default()
+                }),
+                connect: Some(ConnectionOptions {
+                    peer_opts: Some(peer_connection_options()),
+                    ..Default::default()
+                }),
+                peer_limit: Some(peer_limit),
                 ..Default::default()
-            }),
-            ..Default::default()
-        };
-
-        let session = Session::new_with_opts(output_path.to_path_buf(), opts)
-            .await
-            .map_err(|e| format!("Failed to create torrent session: {}", e))?;
-        Ok(session)
+            };
+            match Session::new_with_opts(output_path.to_path_buf(), opts).await {
+                Ok(session) => return Ok(session),
+                Err(e) => last_error = Some(e),
+            }
+        }
+        Err(match last_error {
+            Some(e) => format!("Failed to create torrent session: {e:#}").into(),
+            None => "Failed to create torrent session: no port to listen on".into(),
+        })
     }
 
     async fn add_torrent(
@@ -905,6 +1012,69 @@ mod tests {
     /// KGE-119: the moment librqbit has checked every byte on disk but is
     /// still Initializing. progress_bytes == total_bytes then, and the old
     /// fallback took that for a finished download.
+    #[test]
+    fn a_configured_port_is_the_only_one_tried() {
+        assert_eq!(candidate_ports(Some(51413)), [51413]);
+        assert_eq!(candidate_ports(Some(0)), [0]);
+    }
+
+    #[test]
+    fn default_ports_end_with_one_chosen_by_the_system() {
+        let ports = candidate_ports(None);
+        assert_eq!(ports.first(), Some(&6881));
+        assert_eq!(ports.last(), Some(&0));
+    }
+
+    #[test]
+    fn a_port_in_use_is_not_free() {
+        let any = (std::net::Ipv4Addr::UNSPECIFIED, 0);
+        let tcp = std::net::TcpListener::bind(any).unwrap();
+        assert!(!port_is_free(tcp.local_addr().unwrap().port()));
+        let udp = std::net::UdpSocket::bind(any).unwrap();
+        assert!(!port_is_free(udp.local_addr().unwrap().port()));
+    }
+
+    #[test]
+    fn silent_peers_are_kept_past_the_keep_alive_interval() {
+        let opts = peer_connection_options();
+        assert!(opts.read_write_timeout.unwrap() > Duration::from_secs(120));
+        assert!(opts.connect_timeout.unwrap() < Duration::from_secs(10));
+    }
+
+    #[test]
+    fn few_open_files_keep_the_small_peer_limit() {
+        assert_eq!(peer_limit(None), PEER_LIMIT_FEW_FILES);
+        assert_eq!(peer_limit(Some(256)), PEER_LIMIT_FEW_FILES);
+        assert_eq!(peer_limit(Some(WANTED_OPEN_FILES)), PEER_LIMIT);
+    }
+
+    /// The macOS app runs one process per torrent: a second session must start
+    /// while the first one holds its port.
+    #[tokio::test]
+    async fn two_sessions_with_the_default_port_start_together() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = TorrentConfig {
+            dht_enabled: false,
+            ..Default::default()
+        };
+        let mut downloader = NativeTorrentDownloader::new(
+            "magnet:?xt=urn:btih:0000000000000000000000000000000000000000".to_string(),
+            dir.path().to_string_lossy().into_owned(),
+            true,
+            ProxyConfig::default(),
+            Optimizer::new(),
+        );
+        downloader.set_config(config);
+        let first = downloader.create_session(dir.path()).await.unwrap();
+        let second = downloader.create_session(dir.path()).await.unwrap();
+        assert_ne!(
+            first.announce_port().unwrap(),
+            second.announce_port().unwrap()
+        );
+        first.stop().await;
+        second.stop().await;
+    }
+
     #[test]
     fn the_initial_check_is_not_a_finished_download() {
         let files: FileInfoList = vec![

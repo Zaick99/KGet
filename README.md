@@ -1,15 +1,58 @@
-<img width="1000" height="500" alt="KGet Banner" src="https://github.com/user-attachments/assets/d0888e3f-90a2-42d6-a9aa-b216dc36f1f4" />
+<div align="center">
 
-# KGet v1.9.1
+<img src="assets/icon.png" width="112" height="112" alt="KGet" />
 
-**A fast, modern download manager written in Rust.**  
-HTTP/HTTPS · FTP/SFTP · WebDAV · BitTorrent · Metalink · yt-dlp · Hugging Face · Ollama · CLI · TUI · GUI · MCP · Library
+# KGet 1.9.2
 
-[English](README.md) | [Português](translations/README.pt-BR.md) | [Español](translations/README.es.md)
+**A fork of [davimf721/KGet](https://github.com/davimf721/KGet) that fixes torrents stalling or running one at a time.**<br>
+Same app, same features: one place for files, videos, torrents and AI models, with a repaired torrent engine.
 
-[![CI](https://github.com/davimf721/KGet/actions/workflows/ci.yml/badge.svg)](https://github.com/davimf721/KGet/actions/workflows/ci.yml)
-[![crates.io](https://img.shields.io/crates/v/Kget.svg)](https://crates.io/crates/Kget)
-[![docs.rs](https://docs.rs/Kget/badge.svg)](https://docs.rs/Kget)
+[![Latest release](https://img.shields.io/github/v/release/Zaick99/KGet)](https://github.com/Zaick99/KGet/releases/latest)
+[![macOS 13+](https://img.shields.io/badge/macOS-13%2B%20%C2%B7%20Apple%20Silicon-lightgrey)](https://github.com/Zaick99/KGet/releases/latest)
+[![MIT License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+
+[**Download for macOS (.dmg)**](https://github.com/Zaick99/KGet/releases/latest)
+
+</div>
+
+---
+
+## What this fork changes
+
+In KGet 1.9.1 a torrent could sit at 0%, or start and then stop, and the macOS app ran only one torrent at a time.
+Three causes, all in how KGet set up its torrent engine ([`src/torrent/native.rs`](src/torrent/native.rs)):
+
+| What happened | Why | Now |
+|---|---|---|
+| **Downloads start, then stop** | A peer that made KGet wait for its turn was dropped after 10 seconds of silence, then retried after 10 seconds, 1 minute, 6 minutes, up to an hour | Peers may stay silent for 150 seconds; the protocol allows 2 minutes between messages |
+| **Downloads sit at 0%** | Peers that never answer held all 128 connection slots for 10 seconds each, while the good ones waited in line | KGet gives up on them after 4 seconds and tries up to 400 at once |
+| **Only one torrent at a time** | The app starts one process per torrent, and all of them wanted port 6881 | The first free port from 6881 to 6889, then any free one |
+
+### Measured
+
+Local tests with one good peer, the same file for every version, checked byte by byte:
+
+| Test | KGet 1.9.1 | This fork |
+|---|---|---|
+| The good peer is queued behind 900 that never answer | 71 s | **10 s** |
+| The good peer makes you wait 25 seconds before sending | not finished after 65 s | **26 s** |
+
+Public torrents vary too much from one minute to the next for a fair comparison. A torrent whose peers are all
+unreachable still does not download, here or in any other client.
+
+### Good to know
+
+- **The DMG is for macOS on Apple Silicon.** On other systems, build this fork from source or use the original KGet.
+- **The app is not notarized by Apple**, so macOS blocks it the first time: open it once, then go to *System Settings →
+  Privacy & Security* and choose **Open Anyway**.
+- **`kget update` installs the original KGet.** If a newer original version does not include these fixes, get updates
+  from [this fork's releases](https://github.com/Zaick99/KGet/releases) instead.
+- Download only what you have the right to download.
+
+All credit for KGet goes to [davimf721](https://github.com/davimf721) and its contributors. What follows is the original
+documentation; its links and packages are those of the original project.
+
+---
 
 > **1.9** brings the desktop app to Linux and Windows, with an installer for each system in every release: an `.msi`,
 > an AppImage and a `.deb`. The daemon queue gains scheduled downloads, bandwidth profiles by time of day, a metered
@@ -19,7 +62,7 @@ HTTP/HTTPS · FTP/SFTP · WebDAV · BitTorrent · Metalink · yt-dlp · Hugging 
 
 ---
 
-## Download KGet
+## Download the original KGet
 
 | System | Download | How to install |
 |--------|----------|----------------|
