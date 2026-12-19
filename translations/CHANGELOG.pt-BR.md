@@ -7,6 +7,17 @@ Todas as mudanças notáveis neste projeto serão documentadas neste arquivo.
 O formato é baseado em [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 e este projeto adere ao [Versionamento Semântico](https://semver.org/spec/v2.0.0.html).
 
+## [1.9.3] - 2026-12-19
+
+### Corrigido
+- **Torrents conectados a muitos peers sem receber dados:** algumas redes deixam passar só os primeiros kilobytes das
+  conexões BitTorrent sem criptografia. Agora o KGet as criptografa, como outros clientes podem fazer (MSE/PE), e se
+  conecta de novo sem criptografia aos peers que não a suportam.
+- **Downloads que param de vez:** quando um peer deixava o KGet em espera e depois o aceitava de novo, o KGet não
+  repetia os pedidos descartados, e os peers iam parando um a um. Agora ele os repete.
+- **Links magnet parados em 0%:** peers mudos não atrasam mais a lista de arquivos, um problema que a 1.9.2 tinha
+  piorado. Peers ocupados são consultados de novo, e após 5 minutos sem resposta o download termina com um erro.
+
 ## [1.9.2] - 2026-12-19
 
 ### Corrigido

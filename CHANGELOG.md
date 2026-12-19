@@ -7,6 +7,17 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0.html),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.9.3] - 2026-12-19
+
+### Fixed
+- **Torrents connected to many peers with no data arriving:** some networks let only the first kilobytes of plain
+  BitTorrent connections through. KGet now encrypts them, as other torrent clients can (MSE/PE), and connects again
+  without encryption to the peers that do not support it.
+- **Downloads that stop for good:** when a peer put KGet on hold and later let it in again, KGet never repeated the
+  requests the peer had dropped, so one peer after another went quiet. It now repeats them.
+- **Magnet links stuck at 0%:** mute peers no longer hold up the file list, a problem 1.9.2 had made worse. Peers that
+  were busy are asked again, and after 5 minutes without an answer the download ends with an error.
+
 ## [1.9.2] - 2026-12-19
 
 ### Fixed

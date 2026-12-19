@@ -2,7 +2,7 @@
 
 <img src="assets/icon.png" width="112" height="112" alt="KGet" />
 
-# KGet 1.9.2
+# KGet 1.9.3
 
 **A fork of [davimf721/KGet](https://github.com/davimf721/KGet) that fixes torrents stalling or running one at a time.**<br>
 Same app, same features: one place for files, videos, torrents and AI models, with a repaired torrent engine.
@@ -20,25 +20,31 @@ Same app, same features: one place for files, videos, torrents and AI models, wi
 ## What this fork changes
 
 In KGet 1.9.1 a torrent could sit at 0%, or start and then stop, and the macOS app ran only one torrent at a time.
-Three causes, all in how KGet set up its torrent engine ([`src/torrent/native.rs`](src/torrent/native.rs)):
 
 | What happened | Why | Now |
 |---|---|---|
-| **Downloads start, then stop** | A peer that made KGet wait for its turn was dropped after 10 seconds of silence, then retried after 10 seconds, 1 minute, 6 minutes, up to an hour | Peers may stay silent for 150 seconds; the protocol allows 2 minutes between messages |
-| **Downloads sit at 0%** | Peers that never answer held all 128 connection slots for 10 seconds each, while the good ones waited in line | KGet gives up on them after 4 seconds and tries up to 400 at once |
+| **Many peers connected, no data** | Some networks let only the first kilobytes of plain BitTorrent connections through, and KGet had no encryption | Connections are encrypted (MSE/PE, as in other clients), with a fallback for peers that do not support it |
+| **Downloads stop for good** | A peer that puts us on hold drops our requests; the torrent library never sent them again | They are sent again as soon as the peer lets us in |
+| **Magnet links stay at 0%** | Each peer was asked for the file list only once, with no time limit | Busy peers are asked again; after 5 minutes without an answer you get an error |
+| **Slow starts** | Peers that never answer held every connection slot for 10 seconds | KGet gives up on them after 4 seconds and tries up to 400 at once |
 | **Only one torrent at a time** | The app starts one process per torrent, and all of them wanted port 6881 | The first free port from 6881 to 6889, then any free one |
+
+The changes are in [`src/torrent/native.rs`](src/torrent/native.rs) and in a patched copy of the torrent library,
+[`vendor/librqbit`](vendor/librqbit/KGET-CHANGES.md).
 
 ### Measured
 
-Local tests with one good peer, the same file for every version, checked byte by byte:
+Ubuntu's own torrents, from magnet links, on a home network that holds back plain BitTorrent. Each version had 28
+seconds per torrent:
 
-| Test | KGet 1.9.1 | This fork |
+| Torrent | 1.9.2 | 1.9.3 |
 |---|---|---|
-| The good peer is queued behind 900 that never answer | 71 s | **10 s** |
-| The good peer makes you wait 25 seconds before sending | not finished after 65 s | **26 s** |
+| Ubuntu 24.04.4 desktop | 2 MB | **1593 MB** |
+| Ubuntu 24.04.4 server | 49 MB | **1377 MB** |
+| Ubuntu 24.04.3 desktop | 0 MB | **1685 MB** |
 
-Public torrents vary too much from one minute to the next for a fair comparison. A torrent whose peers are all
-unreachable still does not download, here or in any other client.
+These figures come from one network; on one that leaves BitTorrent alone, expect a smaller difference. Version 1.9.2 of
+this fork made magnet links worse than in 1.9.1: do not use it. A torrent with no reachable peers does not download, here or anywhere else.
 
 ### Good to know
 
