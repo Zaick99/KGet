@@ -1,0 +1,23 @@
+name: macOS DMG
+
+# Builds the macOS app and its DMG for this fork and keeps them as an artifact
+# of the run. It publishes nothing: the release is made from that artifact
+# once it has been tried. release.yml belongs to the original project.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [Cargo.toml]
+
+permissions:
+  contents: read
+
+jobs:
+  macos-dmg:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/macos-dmg
+        with:
+          artifact-name: kget-macos-dmg

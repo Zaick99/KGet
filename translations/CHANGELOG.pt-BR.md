@@ -7,6 +7,18 @@ Todas as mudanças notáveis neste projeto serão documentadas neste arquivo.
 O formato é baseado em [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 e este projeto adere ao [Versionamento Semântico](https://semver.org/spec/v2.0.0.html).
 
+## [1.9.2] - 2026-12-19
+
+### Corrigido
+- **Torrents que começam e depois param:** um peer que fazia o KGet esperar por uma vaga de envio era descartado após
+  10 segundos de silêncio e tentado de novo cada vez mais tarde, até uma hora depois, e o download ficava sem bons
+  peers. Agora os peers conectados podem ficar 150 segundos em silêncio; o protocolo permite 2 minutos.
+- **Torrents parados em 0%:** peers inacessíveis ocupavam todas as conexões por 10 segundos cada, e um torrent com
+  muitos deles podia esperar minutos por um peer que responde. Agora o KGet desiste deles após 4 segundos e tenta até
+  400 peers ao mesmo tempo (128 quando o sistema permite poucos arquivos abertos; o limite é aumentado se possível).
+- **Vários torrents ao mesmo tempo:** cada download do app para macOS usava a porta 6881, e só o primeiro começava.
+  Sem uma porta nas configurações, o KGet agora usa a primeira livre de 6881 a 6889 e depois qualquer porta livre.
+
 ## [1.9.1] - 2026-12-18
 
 ### Adicionado
