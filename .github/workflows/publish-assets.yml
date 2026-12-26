@@ -1,7 +1,9 @@
 name: Publish Windows and Linux files
 
-# One-off: attaches the Windows and Linux files of a finished release
-# rehearsal (release.yml with dry_run) to this fork's existing v1.9.3 release.
+# One-off: attaches Windows and Linux files to this fork's existing v1.9.3
+# release. The executables come from a release rehearsal (release.yml with
+# dry_run) whose macOS command-line jobs got no runner, so the packages are
+# built and tested here with the same scripts and steps as release.yml.
 # The published DMG stays as it is. Runs only when this branch is pushed.
 
 on:
@@ -9,41 +11,134 @@ on:
     branches: [claude/publish-1.9.3-assets]
 
 permissions:
-  contents: write
+  contents: read
   actions: read
 
+env:
+  GH_TOKEN: ${{ github.token }}
+  GH_REPO: ${{ github.repository }}
+  TAG: v1.9.3
+  VERSION: 1.9.3
+  RUN_ID: "51867908520"
+
 jobs:
-  publish:
+  check:
     runs-on: ubuntu-latest
-    env:
-      GH_TOKEN: ${{ github.token }}
-      GH_REPO: ${{ github.repository }}
-      TAG: v1.9.3
-      RUN_ID: "51867908520"
     steps:
-      - name: Wait for the run to finish
-        timeout-minutes: 180
-        run: |
-          until [ "$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID" --jq .status)" = completed ]; do sleep 30; done
-      - name: The run passed and built the tagged commit
+      - name: The Windows and Linux builds passed on the tagged commit
         run: |
           set -euo pipefail
-          read -r CONCLUSION SHA < <(gh api "repos/$GH_REPO/actions/runs/$RUN_ID" --jq '"\(.conclusion) \(.head_sha)"')
+          SHA=$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID" --jq .head_sha)
           TAG_SHA=$(gh api "repos/$GH_REPO/commits/$TAG" --jq .sha)
-          echo "run: $CONCLUSION $SHA, tag: $TAG_SHA"
-          [ "$CONCLUSION" = success ] && [ "$SHA" = "$TAG_SHA" ]
+          echo "run: $SHA, tag: $TAG_SHA"
+          [ "$SHA" = "$TAG_SHA" ]
+          gh api "repos/$GH_REPO/actions/runs/$RUN_ID/jobs?per_page=100" \
+            --jq '.jobs[] | "\(.conclusion) \(.name)"' > jobs.txt
+          cat jobs.txt
+          for name in linux-x64 linux-x64-static linux-arm64 linux-x64-gui windows-x64 windows-x64-gui; do
+            grep -qxF "success Build $name" jobs.txt
+          done
+
+  linux-packages:
+    needs: check
+    runs-on: ubuntu-latest
+    container: public.ecr.aws/docker/library/ubuntu:22.04
+    steps:
+      - name: Install packaging tools
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends dpkg-dev curl ca-certificates git file desktop-file-utils
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
       - uses: actions/download-artifact@v4
         with:
-          name: release-rehearsal
-          path: rehearsal
+          pattern: dist-linux-x64*
+          path: bins
+          merge-multiple: true
           run-id: ${{ env.RUN_ID }}
           github-token: ${{ github.token }}
-      - name: Verify and publish
+      - name: Build the packages
+        run: |
+          bash scripts/build-linux-packages.sh "$VERSION" "bins/kget-$VERSION-linux-x64" \
+            "bins/kget-$VERSION-linux-x64-gui" dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-linux-packages
+          path: dist/*
+          if-no-files-found: error
+
+  linux-packages-test:
+    needs: linux-packages
+    runs-on: ubuntu-latest
+    container: public.ecr.aws/docker/library/ubuntu:22.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist-linux-packages
+          path: packages
+      - name: Install and run
+        run: bash scripts/test-linux-packages.sh "$VERSION" packages
+
+  windows-installer:
+    needs: check
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: dist-windows-x64*
+          path: bins
+          merge-multiple: true
+          run-id: ${{ env.RUN_ID }}
+          github-token: ${{ github.token }}
+      - name: Build the installer
+        shell: pwsh
+        run: |
+          ./scripts/build-windows-installer.ps1 -Version $env:VERSION `
+            -Kget "bins/kget-$env:VERSION-windows-x64.exe" `
+            -KgetGui "bins/kget-$env:VERSION-windows-x64-gui.exe" `
+            -Out "dist/KGet-$env:VERSION-windows-x64.msi"
+      - name: Install, check and uninstall
+        shell: pwsh
+        run: ./scripts/test-windows-installer.ps1 -Version $env:VERSION -Msi "dist/KGet-$env:VERSION-windows-x64.msi"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-windows-installer
+          path: dist/*.msi
+          if-no-files-found: error
+
+  publish:
+    needs: [linux-packages-test, windows-installer]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: dist-{linux,windows}-*
+          path: dist
+          merge-multiple: true
+          run-id: ${{ env.RUN_ID }}
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: dist-*
+          path: dist
+          merge-multiple: true
+      - name: Publish
         run: |
           set -euo pipefail
-          V=${TAG#v}
-          cd rehearsal/dist
-          sha256sum -c "SHA256SUMS-$V.txt"
+          V=$VERSION
+          cd dist
           FILES=()
           for name in linux-x64 linux-x64-static linux-arm64 linux-x64-gui; do
             FILES+=("kget-$V-$name" "kget-$V-$name.tar.gz")
