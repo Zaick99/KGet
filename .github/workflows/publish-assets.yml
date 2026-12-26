@@ -1,0 +1,61 @@
+name: Publish Windows and Linux files
+
+# One-off: attaches the Windows and Linux files of a finished release
+# rehearsal (release.yml with dry_run) to this fork's existing v1.9.3 release.
+# The published DMG stays as it is. Runs only when this branch is pushed.
+
+on:
+  push:
+    branches: [claude/publish-1.9.3-assets]
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: v1.9.3
+      RUN_ID: "51867908520"
+    steps:
+      - name: Wait for the run to finish
+        timeout-minutes: 180
+        run: |
+          until [ "$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID" --jq .status)" = completed ]; do sleep 30; done
+      - name: The run passed and built the tagged commit
+        run: |
+          set -euo pipefail
+          read -r CONCLUSION SHA < <(gh api "repos/$GH_REPO/actions/runs/$RUN_ID" --jq '"\(.conclusion) \(.head_sha)"')
+          TAG_SHA=$(gh api "repos/$GH_REPO/commits/$TAG" --jq .sha)
+          echo "run: $CONCLUSION $SHA, tag: $TAG_SHA"
+          [ "$CONCLUSION" = success ] && [ "$SHA" = "$TAG_SHA" ]
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-rehearsal
+          path: rehearsal
+          run-id: ${{ env.RUN_ID }}
+          github-token: ${{ github.token }}
+      - name: Verify and publish
+        run: |
+          set -euo pipefail
+          V=${TAG#v}
+          cd rehearsal/dist
+          sha256sum -c "SHA256SUMS-$V.txt"
+          FILES=()
+          for name in linux-x64 linux-x64-static linux-arm64 linux-x64-gui; do
+            FILES+=("kget-$V-$name" "kget-$V-$name.tar.gz")
+          done
+          for name in windows-x64 windows-x64-gui; do
+            FILES+=("kget-$V-$name.exe" "kget-$V-$name.zip")
+          done
+          FILES+=("KGet-$V-windows-x64.msi" "KGet-$V-x86_64.AppImage" "kget_${V}_amd64.deb")
+          # Keep the line of the DMG that is already published.
+          gh release download "$TAG" -p SHA256SUMS.txt -O published.txt
+          { grep -F "KGet-$V-macOS-Native.dmg" published.txt; sha256sum "${FILES[@]}"; } > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          # No --clobber: an existing file is never replaced, except the sums.
+          gh release upload "$TAG" "${FILES[@]}"
+          gh release upload "$TAG" SHA256SUMS.txt --clobber
