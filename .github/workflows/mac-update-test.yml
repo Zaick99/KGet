@@ -1,0 +1,21 @@
+# Temporary: runs the macOS update test on every macOS image, because the
+# queue of macos-latest is stuck. Only on this branch; never merge it.
+name: macOS update test
+on:
+  push:
+    branches: [claude/mac-update-test]
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-14, macos-15, macos-26]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo test --locked --test self_update_tests -- --nocapture
+      - run: cargo test --locked --lib
