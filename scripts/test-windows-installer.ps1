@@ -90,7 +90,7 @@ function Test-Installed([bool] $withPath) {
     Check ($null -ne $protocol) 'kget:// key has the URL Protocol value'
 
     $arp = KGetEntries
-    Check ($arp.Count -eq 1 -and $arp[0].DisplayVersion -eq $Version) "Apps and features lists KGet $Version once"
+    Check ($arp.Count -eq 1 -and $arp[0].DisplayVersion -eq ($Version -replace '-.*$', '')) "Apps and features lists KGet $Version once"
 }
 
 function Test-Removed {

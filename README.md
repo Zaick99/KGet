@@ -2,16 +2,17 @@
 
 <img src="assets/icon.png" width="112" height="112" alt="KGet" />
 
-# KGet 1.9.3
+# KGet 1.9.4-zaick.1
 
 **A fork of [davimf721/KGet](https://github.com/davimf721/KGet) that fixes torrents stalling or running one at a time.**<br>
+Based on KGet 1.9.3, with its security fixes.<br>
 Same app, same features: one place for files, videos, torrents and AI models, with a repaired torrent engine.
 
 [![Latest release](https://img.shields.io/github/v/release/Zaick99/KGet)](https://github.com/Zaick99/KGet/releases/latest)
 [![macOS 13+](https://img.shields.io/badge/macOS-13%2B%20%C2%B7%20Apple%20Silicon-lightgrey)](https://github.com/Zaick99/KGet/releases/latest)
 [![MIT License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-[**Download for macOS (.dmg)**](https://github.com/Zaick99/KGet/releases/latest)
+[**Download for macOS, Windows and Linux**](https://github.com/Zaick99/KGet/releases/latest)
 
 </div>
 
@@ -29,7 +30,9 @@ In KGet 1.9.1 a torrent could sit at 0%, or start and then stop, and the macOS a
 | **Slow starts** | Peers that never answer held every connection slot for 10 seconds | KGet gives up on them after 4 seconds and tries up to 400 at once |
 | **Only one torrent at a time** | The app starts one process per torrent, and all of them wanted port 6881 | The first free port from 6881 to 6889, then any free one |
 
-The changes are in [`src/torrent/native.rs`](src/torrent/native.rs) and in a patched copy of the torrent library,
+The **History** screen of the app also has a button that clears the whole history. The downloaded files stay.
+
+The torrent changes are in [`src/torrent/native.rs`](src/torrent/native.rs) and in a patched copy of the torrent library,
 [`vendor/librqbit`](vendor/librqbit/KGET-CHANGES.md).
 
 ### Measured
@@ -37,18 +40,22 @@ The changes are in [`src/torrent/native.rs`](src/torrent/native.rs) and in a pat
 Ubuntu's own torrents, from magnet links, on a home network that holds back plain BitTorrent. Each version had 28
 seconds per torrent:
 
-| Torrent | 1.9.2 | 1.9.3 |
+| Torrent | This fork's 1.9.2 | This fork's 1.9.3 |
 |---|---|---|
 | Ubuntu 24.04.4 desktop | 2 MB | **1593 MB** |
 | Ubuntu 24.04.4 server | 49 MB | **1377 MB** |
 | Ubuntu 24.04.3 desktop | 0 MB | **1685 MB** |
 
-These figures come from one network; on one that leaves BitTorrent alone, expect a smaller difference. Version 1.9.2 of
-this fork made magnet links worse than in 1.9.1: do not use it. A torrent with no reachable peers does not download, here or anywhere else.
+These figures come from one network; on one that leaves BitTorrent alone, expect a smaller difference. The torrent
+code is the same in this version. Do not use this fork's 1.9.2 and 1.9.3: 1.9.2 made magnet links worse, and both lack
+the security fixes of the original 1.9.3. A torrent with no reachable peers does not download, here or anywhere else.
 
 ### Good to know
 
-- **The DMG is for macOS on Apple Silicon.** On other systems, build this fork from source or use the original KGet.
+- **The version number:** `1.9.4-zaick.1` is this fork's first version based on the original 1.9.3. It counts as newer
+  than 1.9.3 and older than an original 1.9.4.
+- **The DMG is for macOS on Apple Silicon.** The Windows files are not signed, so SmartScreen may ask: *More info*, then
+  **Run anyway**.
 - **The app is not notarized by Apple**, so macOS blocks it the first time: open it once, then go to *System Settings →
   Privacy & Security* and choose **Open Anyway**.
 - **`kget update` installs the original KGet.** If a newer original version does not include these fixes, get updates
@@ -200,14 +207,14 @@ brew trust davimf721/kget
 ### Pre-built binaries
 
 Download the latest release from [Releases](https://github.com/davimf721/KGet/releases):
-- **macOS app** — `KGet-1.9.1-macOS-Native.dmg` (native SwiftUI app for Apple Silicon, no Rust needed)
-- **Windows installer** — `KGet-1.9.1-windows-x64.msi` (desktop app, Start menu shortcut, optional `kget` in PATH)
-- **Linux packages** — `KGet-1.9.1-x86_64.AppImage` (any distro) and `kget_1.9.1_amd64.deb` (Debian, Ubuntu); both need glibc 2.35 or newer
-- **Desktop app without installing** — `kget-1.9.1-linux-x64-gui` / `.tar.gz` (Linux x86_64), `kget-1.9.1-windows-x64-gui.exe` / `.zip` (Windows x64)
-- **macOS CLI** — `kget-1.9.1-macos-arm64` (Apple Silicon) / `kget-1.9.1-macos-x64` (Intel)
-- **Linux CLI** — `kget-1.9.1-linux-x64`, `kget-1.9.1-linux-x64-static` (musl), `kget-1.9.1-linux-arm64`
-- **Windows CLI** — `kget-1.9.1-windows-x64.exe` / `.zip`
-- Verify with `SHA256SUMS-1.9.1.txt`
+- **macOS app** — `KGet-1.9.3-macOS-Native.dmg` (native SwiftUI app for Apple Silicon, no Rust needed)
+- **Windows installer** — `KGet-1.9.3-windows-x64.msi` (desktop app, Start menu shortcut, optional `kget` in PATH)
+- **Linux packages** — `KGet-1.9.3-x86_64.AppImage` (any distro) and `kget_1.9.3_amd64.deb` (Debian, Ubuntu); both need glibc 2.35 or newer
+- **Desktop app without installing** — `kget-1.9.3-linux-x64-gui` / `.tar.gz` (Linux x86_64), `kget-1.9.3-windows-x64-gui.exe` / `.zip` (Windows x64)
+- **macOS CLI** — `kget-1.9.3-macos-arm64` (Apple Silicon) / `kget-1.9.3-macos-x64` (Intel)
+- **Linux CLI** — `kget-1.9.3-linux-x64`, `kget-1.9.3-linux-x64-static` (musl), `kget-1.9.3-linux-arm64`
+- **Windows CLI** — `kget-1.9.3-windows-x64.exe` / `.zip`
+- Verify with `SHA256SUMS-1.9.3.txt`
 
 ### From crates.io
 
@@ -272,7 +279,8 @@ kget update
 `kget update` finds out how KGet was installed and updates it that way: Homebrew, Scoop and `cargo install`
 run their own upgrade; winget is used when it has the package, else the `.msi` is downloaded and started; the
 `.deb` is installed with `sudo apt-get`; an AppImage, the macOS app (Apple Silicon DMG) and a binary copied by
-hand are replaced in place. Every downloaded file is checked against the release's `SHA256SUMS` first. An AUR
+hand are replaced in place. For a binary copied by hand, KGet asks first: `--yes` skips the question, and is
+needed without a terminal or with `--jsonl`. Every downloaded file is checked against the release's `SHA256SUMS` first. An AUR
 install is left to your AUR helper, and so is anything `kget update` did not install (a build in `target/`, Nix, an
 rpm package, a global Scoop install, a `kget` inside another program's AppImage or app): it says what to run
 instead. On Windows, the installer or package manager opens in its own window and
@@ -366,6 +374,9 @@ ffmpeg once, so restart them after installing it.
 # Batch — one URL per line, # = comment; 8 at a time
 kget --batch urls.txt -O ~/Downloads/ -j 8
 cat urls.txt | kget --batch - -O ~/Downloads/
+
+# Patterns, only with --glob: [01-10], [a-z], [1-9:2], {us,eu}; -O is a directory
+kget --glob "https://example.com/{us,eu}/part[01-20].zip" -O parts/
 
 # Schedule for tonight at 11pm (this terminal waits until then)
 kget --at "23:00" -a https://example.com/large-file.iso
@@ -580,7 +591,7 @@ kget native-host uninstall
 
 Then load `browser-extension/` as an unpacked extension (Chrome, Edge, Brave, Chromium) or a temporary add-on
 (Firefox 128+). It adds "Download with KGet" to the context menu, a popup with live progress, and optional
-interception of browser downloads. Downloads go through the daemon (started automatically). See
+interception of browser downloads and media detection. Downloads go through the daemon (started automatically). See
 [browser-extension/README.md](browser-extension/README.md).
 
 ### Interactive REPL
@@ -623,6 +634,7 @@ Every line is one JSON object with `"v": 1` and an `event` field:
 {"v":1,"event":"progress","bytes":524288,"total":1048576,"percent":50.0,"speed_bps":3145728,"eta_secs":12}
 {"v":1,"event":"status","message":"Calculating SHA256 hash..."}           // human text, may change
 {"v":1,"event":"files","files":[{"name":"a.mkv","size":123}]}            // torrents
+{"v":1,"event":"zip_preview","files":1,"size":9,"compressed_size":7,"entries":[{"name":"a.txt",…}]} // --preview-zip
 {"v":1,"event":"file_progress","files":[{"idx":0,"downloaded":64,"size":123,"pct":52.0}]}
 {"v":1,"event":"torrent_stats","peers":12,"upload_bps":40960,"ratio":0.4,"seeding":false,…} // torrents
 {"v":1,"event":"phase","phase":"verifying","algorithm":"sha256"}         // hashing started
@@ -675,18 +687,21 @@ Run `kget --help` for the full list.
 | `--save-credentials` | Save the passwords this download uses in the system keychain |
 | `--credentials <action> [target]` | `list`, `status`, `add <target>`, `delete <target>` |
 | `-H, --header "Name: Value"` | Extra HTTP header (repeatable) |
+| `--no-auto-referer` | Do not send the URL's origin as `Referer` with HTTP downloads; config: `optimization.auto_referer` |
 | `--sha256 <hash>` | Verify SHA-256 after download |
 | `--checksum <alg:hex>` | Verify with sha256, sha512, sha1, md5 or blake3 |
 | `--checksum-url <url>` | Verify against a checksum file (GNU, BSD or hash-only) |
 | `--extract` | Auto-extract archives after download |
 | `--at "HH:MM"` | Schedule download for a specific local time |
 | `--batch <file\|->` | Download all URLs from a file (or stdin) |
+| `--glob` | Expand `[01-10]`, `[a-z]`, `[1-9:2]`, `{us,eu}` in http/https/ftp/sftp URLs (at most 10000; `\[` is literal; `-O` becomes a directory) |
 | `-j, --jobs <n>` | Parallel downloads in batch mode, files at a time for `hf://`/`ollama://` (default 4) |
 | `--include`, `--exclude <glob>` | `hf://`: only / skip matching files (repeatable) |
 | `--revision <rev>` | `hf://`: branch, tag or commit |
 | `--hf-cache` | `hf://`: write into the Hugging Face hub cache |
 | `-t, --torrent` | Force torrent |
 | `--list-files` | Torrent: print the numbered file list and exit (`torrent-native`) |
+| `--preview-zip` | List the files of a remote or local ZIP without downloading it (needs HTTP `Range` for files over 8 MiB; honours `-H`, proxy and `--timeout`; with `--jsonl`, one `zip_preview` event) |
 | `--select <list>`, `--select-glob <pattern>` | Torrent: download only some files (repeatable) |
 | `--seed-ratio <r>`, `--seed-time <d>` | Torrent: keep seeding until a ratio / for a duration (`30m`, `2h`) |
 | `--max-peers`, `--max-seeds`, `--torrent-port`, `--no-dht` | Torrent client settings |
@@ -698,7 +713,7 @@ Run `kget --help` for the full list.
 | `--via-daemon` | Run the download through the background daemon |
 | `--doctor` | Print diagnostics and exit |
 | `--check-update` | Say whether a newer KGet is available (asks GitHub, 3 s at most; with `--jsonl`, one `update` event) |
-| `update [--check]` | Update KGet the way it was installed; `--check` only shows the steps (with `--jsonl`: `update`, `status`, `completed` or `error` events) |
+| `update [--check] [--yes]` | Update KGet the way it was installed; `--check` only shows the steps (with `--jsonl`: `update`, `status`, `completed` or `error` events); `--yes` replaces a standalone binary without asking |
 | `--ftp`, `--sftp`, `--webdav` | Force FTP / SFTP / WebDAV |
 | `--ytdlp` | Route through yt-dlp (auto-detected for video sites) |
 | `--quality <q>` | yt-dlp quality: `best`, `1080p`, `720p`, `480p`, `360p`, `audio` |
@@ -725,13 +740,13 @@ KGet is also a reusable Rust library. Add it to your project:
 
 ```toml
 [dependencies]
-Kget = "1.9.1"
+Kget = "1.9.3"
 
 # Optional: torrent client
-Kget = { version = "1.9.1", features = ["torrent-native"] }
+Kget = { version = "1.9.3", features = ["torrent-native"] }
 
 # Optional: async API
-Kget = { version = "1.9.1", features = ["async"] }
+Kget = { version = "1.9.3", features = ["async"] }
 ```
 
 ### Builder API (recommended)
@@ -823,8 +838,8 @@ delete it; see [CONTRIBUTING.md](CONTRIBUTING.md#disk-space-and-target).
 
 | Flag | Default | Adds |
 |------|---------|------|
-| `keychain` | ✅ | Saved passwords in the OS credential store (pure Rust) |
-| `tui` | ✅ | `kget tui` terminal UI (ratatui, pure Rust) |
+| `keychain` | Yes | Saved passwords in the OS credential store (pure Rust) |
+| `tui` | Yes | `kget tui` terminal UI (ratatui, pure Rust) |
 | `gui` | | egui desktop UI, `torrent-native`, desktop notifications |
 | `torrent-native` | | Built-in BitTorrent client (librqbit): file selection, seeding, swarm stats |
 | `torrent-transmission` | | Transmission RPC client |
@@ -864,9 +879,9 @@ Tests use a temporary `KGET_CONFIG_DIR`, so they never change your real configur
 
 | Platform | CLI / TUI / daemon | egui GUI | Native App | Browser extension |
 |----------|--------------------|----------|------------|-------------------|
-| macOS | ✅ | ✅ | ✅ SwiftUI DMG | ✅ Chromium browsers, Firefox |
-| Linux | ✅ | ✅ | — | ✅ Chromium browsers, Firefox |
-| Windows | ✅ | ✅ | — | ✅ Chromium browsers, Firefox |
+| macOS | Yes | Yes | SwiftUI DMG | Chromium browsers, Firefox |
+| Linux | Yes | Yes | — | Chromium browsers, Firefox |
+| Windows | Yes | Yes | — | Chromium browsers, Firefox |
 
 ---
 
@@ -879,6 +894,10 @@ Tests use a temporary `KGET_CONFIG_DIR`, so they never change your real configur
 - [Contributing](CONTRIBUTING.md)
 - [Security](SECURITY.md)
 
+## Contributors
+
+Thank you to everyone who has contributed to KGet, including [yehia2amer](https://github.com/yehia2amer)
+and [gladson](https://github.com/gladson). [CONTRIBUTORS.md](CONTRIBUTORS.md) lists what each person brought.
 
 ## License
 

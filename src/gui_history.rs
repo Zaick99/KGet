@@ -139,6 +139,12 @@ fn remove_entry(id: &str) -> Result<(), String> {
     DownloadHistory::update(|entries| entries.retain(|e| e.id != id)).map_err(|e| e.to_string())
 }
 
+/// Removes every entry, like `kget --history-clear all`; the downloaded files
+/// stay. Returns how many were removed.
+fn clear_all() -> Result<usize, String> {
+    kget::cli::clear_history("all").map_err(|e| e.to_string())
+}
+
 /// The saved file of `entry`, if it is still there.
 fn saved_path(entry: &HistoryEntry) -> Option<PathBuf> {
     if entry.filename.is_empty() {
@@ -168,6 +174,8 @@ pub(super) struct HistoryView {
     error: Option<String>,
     notice: Option<String>,
     more_filters: bool,
+    /// "Clear history" was clicked and waits for a yes or no.
+    confirm_clear: bool,
 }
 
 impl HistoryView {
@@ -182,6 +190,7 @@ impl HistoryView {
             error: None,
             notice: None,
             more_filters: false,
+            confirm_clear: false,
         }
     }
 
@@ -243,8 +252,21 @@ impl HistoryView {
         }
     }
 
+    fn clear(&mut self) {
+        self.confirm_clear = false;
+        self.notice = Some(match clear_all() {
+            Ok(1) => "Removed 1 entry from the history".into(),
+            Ok(n) => format!("Removed {n} entries from the history"),
+            Err(e) => format!("Could not clear the history: {e}"),
+        });
+        self.invalidate();
+    }
+
     pub(super) fn show(&mut self, ui: &mut egui::Ui, c: &Colors) -> Option<HistoryAction> {
         self.header(ui, c);
+        if self.confirm_clear {
+            self.confirm_bar(ui, c);
+        }
         ui.add_space(8.0);
         self.filter_bar(ui, c);
         ui.add_space(10.0);
@@ -331,6 +353,16 @@ impl HistoryView {
                     self.notice = None;
                     self.invalidate();
                 }
+                if self.all > 0
+                    && !self.confirm_clear
+                    && ui
+                        .small_button("Clear history")
+                        .on_hover_text("Remove every entry from the history (the files stay)")
+                        .clicked()
+                {
+                    self.notice = None;
+                    self.confirm_clear = true;
+                }
                 if let Some(notice) = &self.notice {
                     ui.label(
                         egui::RichText::new(notice)
@@ -339,6 +371,36 @@ impl HistoryView {
                     );
                 }
             });
+        });
+    }
+
+    /// Asks before "Clear history": it cannot be undone and also removes the
+    /// entries that the filters hide.
+    fn confirm_bar(&mut self, ui: &mut egui::Ui, c: &Colors) {
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            let question = if self.all == 1 {
+                "Remove the only entry? The downloaded file stays.".to_string()
+            } else {
+                format!(
+                    "Remove all {} entries? The downloaded files stay.",
+                    self.all
+                )
+            };
+            ui.label(
+                egui::RichText::new(question)
+                    .size(12.0)
+                    .color(c.text_primary),
+            );
+            if ui
+                .small_button(egui::RichText::new("Clear history").color(c.error))
+                .clicked()
+            {
+                self.clear();
+            }
+            if ui.small_button("Cancel").clicked() {
+                self.confirm_clear = false;
+            }
         });
     }
 
@@ -365,7 +427,7 @@ impl HistoryView {
             if ui.small_button(label).clicked() {
                 self.more_filters = !self.more_filters;
             }
-            if self.filters != Filters::default() && ui.small_button("Clear").clicked() {
+            if self.filters != Filters::default() && ui.small_button("Clear filters").clicked() {
                 self.filters = Filters::default();
                 picked = true;
             }
@@ -736,6 +798,20 @@ mod tests {
         view.remove(&kept);
         view.refresh();
         assert_eq!((view.matching, view.all), (1, 2));
+        assert!(downloads.join("kept.iso").exists());
+
+        // Clearing removes the entries hidden by a filter too, not the files.
+        assert_eq!(view.rows.len(), 1);
+        view.confirm_clear = true;
+        view.clear();
+        assert!(!view.confirm_clear);
+        assert_eq!(
+            view.notice.as_deref(),
+            Some("Removed 2 entries from the history")
+        );
+        view.filters = Filters::default();
+        view.refresh();
+        assert_eq!((view.rows.len(), view.matching, view.all), (0, 0, 0));
         assert!(downloads.join("kept.iso").exists());
 
         kget::config::set_config_dir_override(None);

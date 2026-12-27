@@ -92,6 +92,7 @@ struct ContentView: View {
     @State private var useAdvancedMode = false
     @State private var selectedSidebar: SidebarItem? = .all
     @State private var showDeleteAlert = false
+    @State private var showClearHistoryAlert = false
     @State private var downloadToDelete: Download?
     @State private var isDragTargeted = false
     @FocusState private var urlFieldFocused: Bool
@@ -248,6 +249,10 @@ struct ContentView: View {
                 }
                 .buttonStyle(.plain)
                 .help("Refresh history")
+                Button("Clear History") { showClearHistoryAlert = true }
+                    .controlSize(.small)
+                    .disabled(downloadManager.historyEntries.isEmpty)
+                    .help("Remove every entry from the history. The files stay.")
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 10)
@@ -298,6 +303,23 @@ struct ContentView: View {
             }
         }
         .onAppear { downloadManager.loadHistory() }
+        .alert("Clear the download history?", isPresented: $showClearHistoryAlert) {
+            Button("Clear History", role: .destructive) { downloadManager.clearHistory() }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Every entry is removed. The downloaded files stay.")
+        }
+        .background {
+            // Its own view: one view shows only one alert.
+            Color.clear.alert("Could not clear the history", isPresented: Binding(
+                get: { downloadManager.historyError != nil },
+                set: { if !$0 { downloadManager.historyError = nil } }
+            )) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(downloadManager.historyError ?? "")
+            }
+        }
     }
 
     // MARK: - Clipboard Banner

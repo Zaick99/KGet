@@ -25,7 +25,8 @@ VERSION=$1
 KGET=$2
 KGET_GUI=$3
 OUT=$4
-[[ $VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "version must look like X.Y.Z, got '$VERSION'"
+[[ $VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[a-z]+\.[0-9]+)?$ ]] ||
+    die "version must look like X.Y.Z or X.Y.Z-name.N, got '$VERSION'"
 [ -f "$KGET" ] || die "$KGET not found"
 [ -f "$KGET_GUI" ] || die "$KGET_GUI not found"
 
@@ -79,7 +80,7 @@ strip_staged "$DEB_ROOT/usr/bin/kget" "$DEB_ROOT/usr/bin/kget-gui"
 CHANGELOG_DATE=$(git -C "$ROOT" log -1 --format=%cD 2>/dev/null || date -R)
 printf '%s\n\n  * %s\n\n -- %s  %s\n' \
     "kget ($VERSION) unstable; urgency=medium" \
-    "Release $VERSION. Full notes: https://github.com/davimf721/KGet/blob/v$VERSION/CHANGELOG.md" \
+    "Release $VERSION. Full notes: https://github.com/Zaick99/KGet/blob/v$VERSION/CHANGELOG.md" \
     "KGet maintainers <64716204+davimf721@users.noreply.github.com>" \
     "$CHANGELOG_DATE" | gzip -9n > "$DEB_ROOT/usr/share/doc/kget/changelog.gz"
 chmod 644 "$DEB_ROOT/usr/share/doc/kget/changelog.gz"

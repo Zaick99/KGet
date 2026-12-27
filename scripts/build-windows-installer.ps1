@@ -23,6 +23,8 @@ if (-not $Version) {
     $line = Select-String -Path (Join-Path $Root 'Cargo.toml') -Pattern '^version = "(.*)"' | Select-Object -First 1
     $Version = $line.Matches[0].Groups[1].Value
 }
+# An MSI version has only numbers: 1.9.4 for 1.9.4-zaick.1.
+$Version = $Version -replace '-.*$', ''
 if ($Version -notmatch '^\d+\.\d+\.\d+$') {
     throw "MSI versions must look like X.Y.Z, got '$Version'"
 }

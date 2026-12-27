@@ -247,6 +247,8 @@ class DownloadManager: ObservableObject {
     @Published var videoQuality = "best"
     @Published var ytdlpPath = ""
     @Published var historyEntries: [HistoryEntry] = []
+    /// Why the history could not be cleared, shown in an alert.
+    @Published var historyError: String?
     @Published var clipboardDetectedURL: String?
     @Published var diagnostics = ""
 
@@ -476,6 +478,46 @@ class DownloadManager: ObservableObject {
                 } else {
                     // kget older than 1.8 (no --json): read its history.json
                     self.loadLegacyHistoryFile()
+                }
+            }
+        }
+    }
+
+    /// Remove every entry of the history (`kget --history-clear all`); the
+    /// downloaded files stay.
+    func clearHistory() {
+        guard let binaryPath = kgetBinaryPath() else {
+            historyError = "kget binary not found"
+            return
+        }
+        historyError = nil
+        let env = buildEnvironment()
+        DispatchQueue.global(qos: .userInitiated).async {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: binaryPath)
+            process.arguments = ["--history-clear", "all"]
+            process.environment = env
+            process.standardOutput = FileHandle.nullDevice
+            let pipe = Pipe()
+            process.standardError = pipe
+            var failure: String?
+            do {
+                try process.run()
+                let data = pipe.fileHandleForReading.readDataToEndOfFile()
+                process.waitUntilExit()
+                if process.terminationStatus != 0 {
+                    let text = String(decoding: data, as: UTF8.self)
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                    failure = text.isEmpty ? "kget exited with code \(process.terminationStatus)" : text
+                }
+            } catch {
+                failure = error.localizedDescription
+            }
+            DispatchQueue.main.async {
+                if let failure = failure {
+                    self.historyError = failure
+                } else {
+                    self.historyEntries = []
                 }
             }
         }

@@ -20,6 +20,8 @@ set -euo pipefail
 # Configuration
 APP_NAME="KGet"
 VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+# CFBundleVersion takes only numbers: 1.9.4 for 1.9.4-zaick.1.
+BUILD_VERSION=${VERSION%%-*}
 BUNDLE_ID="com.davimf721.kget"
 DMG_NAME="KGet-${VERSION}-macOS-Native"
 SWIFT_PROJECT_DIR="macos-app/KGet"
@@ -46,7 +48,7 @@ print_success() { echo -e "${GREEN}✅ $1${NC}"; }
 # Keep source Info.plist in sync so Bundle.main always reads the correct version
 print_step "Syncing Info.plist version to ${VERSION}..."
 /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${VERSION}" "${SWIFT_PROJECT_DIR}/Info.plist"
-/usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${VERSION}" "${SWIFT_PROJECT_DIR}/Info.plist"
+/usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${BUILD_VERSION}" "${SWIFT_PROJECT_DIR}/Info.plist"
 print_success "Source Info.plist updated to ${VERSION}!"
 
 print_step "Checking requirements..."
@@ -171,11 +173,11 @@ cp "$SWIFT_PROJECT_DIR/Info.plist" "${TEMP_APP}/Contents/Info.plist"
 # Replace placeholders in Info.plist
 sed -i '' "s/\$(EXECUTABLE_NAME)/KGet/g" "${TEMP_APP}/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${VERSION}" "${TEMP_APP}/Contents/Info.plist"
-/usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${VERSION}" "${TEMP_APP}/Contents/Info.plist"
+/usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${BUILD_VERSION}" "${TEMP_APP}/Contents/Info.plist"
 
 BUNDLE_SHORT_VERSION=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "${TEMP_APP}/Contents/Info.plist")
 BUNDLE_BUILD_VERSION=$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "${TEMP_APP}/Contents/Info.plist")
-if [ "$BUNDLE_SHORT_VERSION" != "$VERSION" ] || [ "$BUNDLE_BUILD_VERSION" != "$VERSION" ]; then
+if [ "$BUNDLE_SHORT_VERSION" != "$VERSION" ] || [ "$BUNDLE_BUILD_VERSION" != "$BUILD_VERSION" ]; then
     print_error "App bundle version mismatch: short=${BUNDLE_SHORT_VERSION}, build=${BUNDLE_BUILD_VERSION}, expected=${VERSION}"
     exit 1
 fi
@@ -220,7 +222,7 @@ fi
 # own entitlements, before the app that contains it.
 cp "${SHARE_EXT_DIR}/Info.plist" "${SHARE_EXT_BUNDLE}/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${VERSION}" "${SHARE_EXT_BUNDLE}/Contents/Info.plist"
-/usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${VERSION}" "${SHARE_EXT_BUNDLE}/Contents/Info.plist"
+/usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${BUILD_VERSION}" "${SHARE_EXT_BUNDLE}/Contents/Info.plist"
 print_success "Share Extension built and embedded!"
 
 # ============================================================================

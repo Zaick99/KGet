@@ -391,6 +391,10 @@ pub struct SubmitParams {
     /// [module documentation](self) for the limits
     #[serde(skip_serializing_if = "Option::is_none")]
     pub scheduled_at: Option<u64>,
+    /// `false` = do not send an origin `Referer` (`--no-auto-referer`);
+    /// absent = `optimization.auto_referer` in the daemon's configuration
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub auto_referer: Option<bool>,
 }
 
 impl SubmitParams {
@@ -470,6 +474,7 @@ impl SubmitParams {
             seed_ratio: job.torrent.seed_ratio,
             seed_time_secs: job.torrent.seed_time_secs,
             scheduled_at: None,
+            auto_referer: job.auto_referer,
         }
     }
 }
@@ -632,6 +637,8 @@ fn string_or_list<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Err
 pub fn redact_info(info: &JobInfo) -> Value {
     let mut info = info.clone();
     info.job.url = crate::queue::redact_url(&info.job.url);
+    // A job saved by KGet 1.9.2 or older may have them in its error.
+    info.error = info.error.as_deref().map(crate::queue::redact_urls_in_text);
     info.job.checksum_url = info
         .job
         .checksum_url

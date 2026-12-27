@@ -1,11 +1,18 @@
-name: macOS DMG
+name: Fork build
 
-# Builds the macOS app and its DMG for this fork and keeps them as an artifact
-# of the run. It publishes nothing: the release is made from that artifact
-# once it has been tried. release.yml belongs to the original project.
+# Builds and tests this fork for macOS, Windows and Linux, with the scripts of
+# the original project, and keeps the files as the artifact "fork-release".
+# It publishes nothing unless it is started by hand on main with "publish":
+# then it creates the release v<version of Cargo.toml> with those files.
+# release.yml belongs to the original project.
 
 on:
   workflow_dispatch:
+    inputs:
+      publish:
+        description: "Create the GitHub release with the files (only on main)"
+        type: boolean
+        default: false
   push:
     branches: [main]
     paths: [Cargo.toml]
@@ -13,11 +20,278 @@ on:
 permissions:
   contents: read
 
+env:
+  CARGO_TERM_COLOR: always
+
 jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: v
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PUBLISH: ${{ inputs.publish }}
+        run: |
+          set -euo pipefail
+          VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          [ "$PUBLISH" = true ] || exit 0
+          if [ "$GITHUB_REF" != refs/heads/main ]; then
+            echo "::error::Releases are only made from main"; exit 1
+          fi
+          if [[ "$VERSION" != *-zaick.* ]]; then
+            echo "::error::$VERSION does not show that it is a fork (X.Y.Z-zaick.N)"; exit 1
+          fi
+          if [ -n "$(git ls-remote origin "refs/tags/v$VERSION")" ]; then
+            echo "::error::Tag v$VERSION already exists"; exit 1
+          fi
+
   macos-dmg:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/macos-dmg
         with:
-          artifact-name: kget-macos-dmg
+          artifact-name: dist-macos-dmg
+
+  linux:
+    needs: version
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: linux-x64, bin: kget, features: torrent-native }
+          - { name: linux-x64-gui, bin: kget-gui, features: gui }
+    runs-on: ubuntu-latest
+    container: mirror.gcr.io/library/ubuntu:22.04
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - name: Install system packages
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends build-essential pkg-config perl curl git ca-certificates \
+            libxkbcommon-dev libwayland-dev libx11-dev
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.name }}
+      - name: Build, check the version and package
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo build --release --locked --features "${{ matrix.features }}" --bin "${{ matrix.bin }}"
+          BIN="target/release/${{ matrix.bin }}"
+          REPORTED=$("$BIN" --version)
+          echo "$REPORTED"
+          [ "${REPORTED##* }" = "$VERSION" ]
+          NAME="kget-$VERSION-${{ matrix.name }}"
+          mkdir -p dist "pkg/$NAME"
+          cp "$BIN" "dist/$NAME"
+          cp "$BIN" README.md LICENSE CHANGELOG.md "pkg/$NAME/"
+          tar -C pkg -czf "dist/$NAME.tar.gz" "$NAME"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-${{ matrix.name }}
+          path: dist/*
+          if-no-files-found: error
+
+  # No built-in torrent client, like the original project's cross builds.
+  linux-cross:
+    needs: version
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: linux-x64-static, target: x86_64-unknown-linux-musl }
+          - { name: linux-arm64, target: aarch64-unknown-linux-gnu }
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.name }}
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cross
+      - name: Build and package
+        run: |
+          set -euo pipefail
+          cross build --release --locked --target "${{ matrix.target }}" --bin kget
+          BIN="target/${{ matrix.target }}/release/kget"
+          NAME="kget-$VERSION-${{ matrix.name }}"
+          mkdir -p dist "pkg/$NAME"
+          cp "$BIN" "dist/$NAME"
+          cp "$BIN" README.md LICENSE CHANGELOG.md "pkg/$NAME/"
+          tar -C pkg -czf "dist/$NAME.tar.gz" "$NAME"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-${{ matrix.name }}
+          path: dist/*
+          if-no-files-found: error
+
+  linux-packages:
+    needs: [version, linux]
+    runs-on: ubuntu-latest
+    container: mirror.gcr.io/library/ubuntu:22.04
+    steps:
+      - name: Install packaging tools
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends dpkg-dev curl ca-certificates git file desktop-file-utils
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: dist-linux-x64*
+          path: bins
+          merge-multiple: true
+      - name: Build the packages
+        run: |
+          V="${{ needs.version.outputs.version }}"
+          chmod +x bins/*
+          bash scripts/build-linux-packages.sh "$V" "bins/kget-$V-linux-x64" "bins/kget-$V-linux-x64-gui" dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-linux-packages
+          path: dist/*
+          if-no-files-found: error
+
+  linux-packages-test:
+    needs: [version, linux-packages]
+    runs-on: ubuntu-latest
+    container: mirror.gcr.io/library/ubuntu:22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist-linux-packages
+          path: packages
+      - run: bash scripts/test-linux-packages.sh "${{ needs.version.outputs.version }}" packages
+
+  windows:
+    needs: version
+    runs-on: windows-latest
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      # Git Bash's perl lacks modules that OpenSSL's Configure needs.
+      OPENSSL_SRC_PERL: C:/Strawberry/perl/bin/perl.exe
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build, check the version and package
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          build() { # name, features, executable
+            cargo build --release --locked --features "$2" --bin "$3"
+            local reported name="kget-$VERSION-$1"
+            reported=$("target/release/$3.exe" --version | tr -d '\r')
+            echo "$reported"
+            [ "${reported##* }" = "$VERSION" ]
+            mkdir -p "pkg/$name"
+            cp "target/release/$3.exe" "dist/$name.exe"
+            cp "target/release/$3.exe" README.md LICENSE CHANGELOG.md "pkg/$name/"
+            (cd pkg && 7z a "../dist/$name.zip" "$name" > /dev/null)
+          }
+          build windows-x64 torrent-native kget
+          build windows-x64-gui gui kget-gui
+      - name: Build the installer
+        shell: pwsh
+        run: |
+          ./scripts/build-windows-installer.ps1 -Version $env:VERSION `
+            -Kget "dist/kget-$env:VERSION-windows-x64.exe" `
+            -KgetGui "dist/kget-$env:VERSION-windows-x64-gui.exe" `
+            -Out "dist/KGet-$env:VERSION-windows-x64.msi"
+      - name: Install, check and uninstall
+        shell: pwsh
+        run: ./scripts/test-windows-installer.ps1 -Version $env:VERSION -Msi "dist/KGet-$env:VERSION-windows-x64.msi"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-windows
+          path: |
+            dist/*.exe
+            dist/*.zip
+            dist/*.msi
+          if-no-files-found: error
+
+  release-files:
+    needs: [version, macos-dmg, linux-cross, linux-packages-test, windows]
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: dist-*
+          path: files
+          merge-multiple: true
+      - name: Checksums and notes
+        run: |
+          set -euo pipefail
+          (cd files && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt)
+          awk -v v="$VERSION" 'index($0, "## [" v "]") == 1 { on=1; next } on && /^## \[/ { exit } on' CHANGELOG.md > notes.md
+          [ -s notes.md ]
+          cat >> notes.md <<EOF
+          ### Download
+
+          | | File | Needs |
+          |---|---|---|
+          | **macOS** | \`KGet-$VERSION-macOS-Native.dmg\` | Apple Silicon, macOS 13 or later |
+          | **Windows** (installer) | \`KGet-$VERSION-windows-x64.msi\` | Windows 10 / 11, x64 |
+          | **Windows** (app, no install) | \`kget-$VERSION-windows-x64-gui.exe\` or \`.zip\` | Windows 10 / 11, x64 |
+          | **Windows** (command line) | \`kget-$VERSION-windows-x64.exe\` or \`.zip\` | Windows 10 / 11, x64 |
+          | **Linux** (any distro) | \`KGet-$VERSION-x86_64.AppImage\` | x86_64, glibc 2.35 or later; \`chmod +x\` and run |
+          | **Debian, Ubuntu** | \`kget_${VERSION}_amd64.deb\` | Ubuntu 22.04, Debian 12 or later |
+          | **Linux** (app, no install) | \`kget-$VERSION-linux-x64-gui\` or \`.tar.gz\` | x86_64, glibc 2.35 or later |
+          | **Linux** (command line) | \`kget-$VERSION-linux-x64\` or \`.tar.gz\` | x86_64, glibc 2.35 or later |
+          | **Linux** (command line, static) | \`kget-$VERSION-linux-x64-static\` or \`.tar.gz\` | any x86_64; no built-in torrent client |
+          | **Linux** (command line, ARM) | \`kget-$VERSION-linux-arm64\` or \`.tar.gz\` | ARM64; no built-in torrent client |
+
+          **The files are not signed.** macOS: drag KGet to *Applications*, open it, then *System Settings → Privacy &
+          Security* → **Open Anyway**. Windows: *More info* → **Run anyway**.
+
+          \`kget update\` installs the original KGet: get this fork's updates from this page.
+
+          **SHA-256:** the checksums of all files are in \`SHA256SUMS.txt\`.
+          EOF
+          cat notes.md
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fork-release
+          path: |
+            files/
+            notes.md
+          if-no-files-found: error
+
+  # PUBLISHES: only when started by hand with "publish".
+  publish:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.publish }}
+    needs: [version, release-files]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: fork-release
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: v${{ needs.version.outputs.version }}
+        run: gh release create "$TAG" files/* --target "$GITHUB_SHA" --title "KGet ${TAG#v}" --notes-file notes.md --latest

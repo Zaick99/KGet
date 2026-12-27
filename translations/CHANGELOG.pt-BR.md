@@ -7,7 +7,18 @@ Todas as mudanças notáveis neste projeto serão documentadas neste arquivo.
 O formato é baseado em [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 e este projeto adere ao [Versionamento Semântico](https://semver.org/spec/v2.0.0.html).
 
-## [1.9.3] - 2026-12-19
+## [1.9.4-zaick.1] - 2026-12-27
+
+Versão do fork [Zaick99/KGet](https://github.com/Zaick99/KGet), baseada no KGet 1.9.3 com as suas duas correções de
+segurança. Substitui as versões 1.9.2 e 1.9.3 deste fork, que tinham as correções de torrents abaixo mas eram baseadas
+no KGet 1.9.1.
+
+### Adicionado
+- **Limpar o histórico de downloads:** a tela History dos apps de desktop (macOS, Windows, Linux) tem um botão que remove
+  todas as entradas, depois de uma confirmação. Os arquivos baixados continuam no lugar.
+
+### Alterado
+- **App desktop (Linux e Windows):** o botão que limpa os filtros do histórico agora se chama "Clear filters".
 
 ### Corrigido
 - **Torrents conectados a muitos peers sem receber dados:** algumas redes deixam passar só os primeiros kilobytes das
@@ -17,10 +28,6 @@ e este projeto adere ao [Versionamento Semântico](https://semver.org/spec/v2.0.
   repetia os pedidos descartados, e os peers iam parando um a um. Agora ele os repete.
 - **Links magnet parados em 0%:** peers mudos não atrasam mais a lista de arquivos, um problema que a 1.9.2 tinha
   piorado. Peers ocupados são consultados de novo, e após 5 minutos sem resposta o download termina com um erro.
-
-## [1.9.2] - 2026-12-19
-
-### Corrigido
 - **Torrents que começam e depois param:** um peer que fazia o KGet esperar por uma vaga de envio era descartado após
   10 segundos de silêncio e tentado de novo cada vez mais tarde, até uma hora depois, e o download ficava sem bons
   peers. Agora os peers conectados podem ficar 150 segundos em silêncio; o protocolo permite 2 minutos.
@@ -29,6 +36,109 @@ e este projeto adere ao [Versionamento Semântico](https://semver.org/spec/v2.0.
   400 peers ao mesmo tempo (128 quando o sistema permite poucos arquivos abertos; o limite é aumentado se possível).
 - **Vários torrents ao mesmo tempo:** cada download do app para macOS usava a porta 6881, e só o primeiro começava.
   Sem uma porta nas configurações, o KGet agora usa a primeira livre de 6881 a 6889 e depois qualquer porta livre.
+
+## [1.9.3] - 2026-12-26
+
+**Atualização de segurança: todos devem atualizar.** Ela corrige duas falhas, descritas em Segurança, abaixo:
+o KGet mostrava e gravava a senha de uma URL como `https://usuario:senha@host/arquivo` (se você usou uma assim, troque
+essa senha) e, com `--hf-cache`, um servidor malicioso podia criar ou apagar arquivos fora do cache.
+No Windows com Scoop, vindo da 1.9.1 ou da 1.9.2, rode `scoop update kget` em vez de `kget update`.
+Se você usa o `kget daemon`, reinicie-o depois de atualizar: `kget daemon stop` e então `kget daemon`.
+
+### Corrigido
+- **`kget update` com o Scoop:** a partir do PowerShell 7, ele dizia que a atualização seguia em uma janela nova, mas o
+  Scoop parava ali com "Hash check failed!" e a versão antiga ficava. Na 1.9.1 e na 1.9.2, rode `scoop update kget`.
+- **App de desktop (Linux e Windows):** um nome longo de arquivo ou pasta com acentos, ou em outro
+  alfabeto, podia derrubar a janela. Agora o corte respeita os caracteres.
+- **Modo interativo:** um comando desconhecido como `não`, ou Tab depois de um espaço inseparável,
+  não derruba mais o `kget --interactive`.
+- **Hugging Face:** um nome de revisão em outro alfabeto não derruba mais o
+  download e, na biblioteca, `HfRef::parse` devolve um erro para um texto assim em vez de um panic.
+- **Daemon:** uma mensagem de erro com um link logo depois de aspas curvas ou de uma letra acentuada
+  fazia o daemon parar de salvar a fila, e os downloads seguintes se perdiam se ele fosse encerrado
+  à força.
+
+### Segurança
+- **Senhas em URLs eram mostradas e gravadas:** o usuário e a senha de uma URL como
+  `https://usuario:senha@host/arquivo` se repetiam nas mensagens de erro (um login recusado, por exemplo), no
+  terminal, no `--jsonl`, nos erros do daemon e do histórico de downloads, no arquivo `.kget` de um download parcial e
+  no progresso que o servidor MCP envia a um agente de IA. Agora ficam fora de tudo isso. Só afeta quem escreveu uma
+  senha dentro de uma URL.
+- **O que esta versão limpa:** o histórico de downloads (`history.db`), na primeira vez que é aberto, e os downloads
+  concluídos da fila do daemon (`jobs.db`), quando o daemon inicia.
+- **O que ela não consegue limpar:** logs e saídas de terminal salvos, o histórico do seu shell, backups, um histórico
+  danificado guardado como `history.db.corrupt` e o que um agente de IA já recebeu. O arquivo `.kget` de um download
+  parcial antigo só é limpo quando o download é retomado; se você desistiu dele, apague os arquivos `.part` e `.kget`.
+  Itens na fila, pausados, com falha ou cancelados mantêm a senha em `jobs.db`, porque precisam dela para recomeçar;
+  `kget queue cancel <id>` (se ainda não terminou) e `kget queue remove <id>` a apagam. Se uma senha sua esteve numa
+  URL, troque-a.
+- **`daemon.log` e `daemon.log.1` antigos:** também podem ter senhas, e esta versão não os limpa. Se você usou senha em
+  URL com o daemon, pare-o, apague os dois arquivos e troque a senha.
+- **Downloads não terminados do app de desktop (Linux e Windows):** os nomes e os textos de erro gravados em
+  `gui-downloads.json` pela 1.9.0 à 1.9.2 podem ter uma senha. Eles são limpos quando a janela abre com o daemon
+  desligado.
+- **`--hf-cache` com um servidor malicioso:** o KGet usava o id de commit enviado pelo servidor do Hugging Face como
+  nome de pasta, sem conferir. Um servidor malicioso podia fazer o KGet criar ou apagar arquivos fora do cache e, no
+  Windows ou num sistema de arquivos sem links simbólicos, gravar um arquivo com o conteúdo que quisesse. Afeta da
+  1.8.0 à 1.9.2, só com `--hf-cache` (ou `hf_cache` no daemon e na biblioteca), e pesa mais se `HF_ENDPOINT` ou
+  `KGET_HF_ENDPOINT` aponta para um espelho que você não controla. Agora o id precisa ser um id de commit de verdade.
+
+### Desenvolvimento
+- O CI roda um `kget update` de verdade no Windows: da 1.9.1 para a última release, com um `kget.exe` solto, o `.msi` e
+  o Scoop, tanto com a 1.9.1 publicada como com o código do pull request.
+
+## [1.9.2] - 2026-12-25
+
+### Adicionado
+- **`Referer` automático:** downloads de arquivos por HTTP e HTTPS enviam a origem da URL
+  (`scheme://host[:port]/`) como `Referer`, para espelhos que recusam pedidos sem ele. Um
+  `Referer` informado com `-H` tem prioridade; `--no-auto-referer` ou
+  `optimization.auto_referer: false` desativa o envio.
+  Contribuição de [yehia2amer](https://github.com/yehia2amer) ([#13](https://github.com/davimf721/KGet/pull/13)).
+- **Extensão do navegador, detecção de mídia:** desativada por padrão. Quando ativada (com
+  acesso aos sites concedido), o popup lista os arquivos de vídeo e áudio da página com um
+  botão de download que envia a página como referrer. Streams `blob:` não são listados.
+  Contribuição de [yehia2amer](https://github.com/yehia2amer) ([#19](https://github.com/davimf721/KGet/pull/19)).
+- **Padrões em URLs:** com `--glob`, `[01-10]`, `[a-z]`, `[1-9:2]` e `{us,eu}` em URLs http,
+  https, ftp e sftp viram vários downloads, também em arquivos de `--batch`. Mais de 10000
+  URLs é um erro antes de qualquer download; `\[` e `\{` representam colchetes e chaves literais.
+  Contribuição de [yehia2amer](https://github.com/yehia2amer) ([#14](https://github.com/davimf721/KGet/pull/14)).
+- **Prévia de ZIP:** `kget --preview-zip <URL|arquivo>` lista os arquivos de um ZIP, inclusive
+  ZIP64, lendo apenas o diretório central (requisições HTTP `Range` para arquivos remotos).
+  Com `--jsonl`, imprime um evento `zip_preview`.
+  Contribuição de [yehia2amer](https://github.com/yehia2amer) ([#16](https://github.com/davimf721/KGet/pull/16)).
+
+### Alterado
+- **`kget update` pergunta antes de trocar um binário solto:** um `kget` copiado à mão só é
+  trocado depois de uma confirmação no terminal. `--yes` (`-y`) pula a pergunta; sem terminal,
+  ou com `--jsonl`, nada é trocado sem o `--yes`.
+
+### Corrigido
+- **O progresso do torrent não mostra mais 100% enquanto os arquivos são conferidos:** a barra,
+  os eventos do `--jsonl` e a linha `PROGRESS:` ficam em 0%, com o status "Checking files...",
+  até o download começar. No app de desktop, a barra podia ficar em 100% até o fim.
+- **Erro claro quando o `-O` é um arquivo que já existe e há várias URLs** (`--glob`,
+  `--batch`): diz qual é o arquivo e que ali o `-O` é uma pasta.
+- **`--preview-zip` com servidores que respondem 416 ou 304:** arquivos pequenos em servidores
+  como o WEBrick, que recusam um intervalo maior que o arquivo, também são listados.
+- **Extensão do navegador, detecção de mídia:** o popup lê a lista de mídia detectada ao abrir e quando ela muda, e
+  não mais a cada evento de progresso de um download. Um script de detecção registrado por outra versão da extensão
+  agora é trocado.
+- **Extensão do navegador:** o popup se reconecta quando o navegador encerra o script de segundo plano da extensão.
+
+### Segurança
+- **Um redirecionamento não revela mais a URL anterior:** quando um servidor mandava o download
+  para outro host, esse host recebia a URL anterior inteira como `Referer`, mesmo com um token
+  na query. Agora recebe no máximo a origem (`scheme://host[:port]/`), inclusive de um `Referer`
+  informado com `-H`, e nada quando o redirecionamento vai de `https` para `http`.
+
+### Desenvolvimento
+- O workflow de release atualiza sozinho o bucket do Scoop (`davimf721/scoop-kget`) depois da release no GitHub, como o
+  tap do Homebrew. Ele precisa do segredo `SCOOP_BUCKET_TOKEN` (veja `packaging/README.md`); sem ele, o passo é pulado
+  com um aviso.
+- O CI e o workflow de release baixam os contêineres do Ubuntu 22.04 e do Arch Linux de `mirror.gcr.io`, o cache do
+  Docker Hub mantido pelo Google (mesmos digests), em vez de `public.ecr.aws`, cuja cota para downloads anônimos fazia
+  jobs falharem com "Data limit exceeded".
 
 ## [1.9.1] - 2026-12-18
 
@@ -760,7 +870,7 @@ downloads são os mesmos da 1.8.0.
   - Badge ISO para arquivos ISO com verificação automática de integridade
   - Barra de progresso multi-segmento mostrando conexões paralelas (C1, C2, C3, C4)
   - Barra de progresso de verificação com tema roxo e animação de escudo
-  - Indicador de conexões (⚡ 4x) para modo turbo
+  - Indicador de conexões (4x) para modo turbo
   - Exibição de velocidade e ETA em tempo real
   - Estado vazio com ícones de protocolo
   - Entrada de URL em linha única com controles integrados

@@ -1,6 +1,6 @@
 <img width="1000" height="500" alt="KGet Banner" src="https://github.com/user-attachments/assets/d0888e3f-90a2-42d6-a9aa-b216dc36f1f4" />
 
-# KGet v1.9.1
+# KGet v1.9.3
 
 **Um gerenciador de downloads rápido e moderno escrito em Rust.**  
 HTTP/HTTPS · FTP/SFTP · WebDAV · BitTorrent · Metalink · yt-dlp · Hugging Face · Ollama · CLI · TUI · GUI · MCP · Biblioteca
@@ -116,14 +116,14 @@ brew install davimf721/kget/kget --with-gui --with-torrent # todas as features o
 ### Binários prontos
 
 Baixe a versão mais recente em [Releases](https://github.com/davimf721/KGet/releases):
-- **App para macOS** — `KGet-1.9.1-macOS-Native.dmg` (app SwiftUI nativo para Apple Silicon, sem necessidade de Rust)
-- **Instalador para Windows** — `KGet-1.9.1-windows-x64.msi` (app desktop, atalho no menu Iniciar, `kget` no PATH opcional)
-- **Pacotes Linux** — `KGet-1.9.1-x86_64.AppImage` (qualquer distro) e `kget_1.9.1_amd64.deb` (Debian, Ubuntu); os dois precisam da glibc 2.35 ou mais nova
-- **App desktop sem instalar** — `kget-1.9.1-linux-x64-gui` / `.tar.gz` (Linux x86_64), `kget-1.9.1-windows-x64-gui.exe` / `.zip` (Windows x64)
-- **CLI para macOS** — `kget-1.9.1-macos-arm64` (Apple Silicon) / `kget-1.9.1-macos-x64` (Intel)
-- **CLI para Linux** — `kget-1.9.1-linux-x64`, `kget-1.9.1-linux-x64-static` (musl), `kget-1.9.1-linux-arm64`
-- **CLI para Windows** — `kget-1.9.1-windows-x64.exe` / `.zip`
-- Confira com `SHA256SUMS-1.9.1.txt`
+- **App para macOS** — `KGet-1.9.3-macOS-Native.dmg` (app SwiftUI nativo para Apple Silicon, sem necessidade de Rust)
+- **Instalador para Windows** — `KGet-1.9.3-windows-x64.msi` (app desktop, atalho no menu Iniciar, `kget` no PATH opcional)
+- **Pacotes Linux** — `KGet-1.9.3-x86_64.AppImage` (qualquer distro) e `kget_1.9.3_amd64.deb` (Debian, Ubuntu); os dois precisam da glibc 2.35 ou mais nova
+- **App desktop sem instalar** — `kget-1.9.3-linux-x64-gui` / `.tar.gz` (Linux x86_64), `kget-1.9.3-windows-x64-gui.exe` / `.zip` (Windows x64)
+- **CLI para macOS** — `kget-1.9.3-macos-arm64` (Apple Silicon) / `kget-1.9.3-macos-x64` (Intel)
+- **CLI para Linux** — `kget-1.9.3-linux-x64`, `kget-1.9.3-linux-x64-static` (musl), `kget-1.9.3-linux-arm64`
+- **CLI para Windows** — `kget-1.9.3-windows-x64.exe` / `.zip`
+- Confira com `SHA256SUMS-1.9.3.txt`
 
 ### Via crates.io
 
@@ -245,6 +245,9 @@ kget --ytdlp --quality audio https://www.youtube.com/watch?v=dQw4w9WgXcQ
 ```bash
 # Lote — uma URL por linha, # = comentário
 kget --batch urls.txt -O ~/Downloads/
+
+# Padrões, só com --glob: [01-10], [a-z], [1-9:2], {us,eu}; -O é um diretório
+kget --glob "https://example.com/{us,eu}/part[01-20].zip" -O partes/
 
 # Agendar para as 23h de hoje (este terminal espera até lá)
 kget --at "23:00" -a https://example.com/arquivo-grande.iso
@@ -407,7 +410,7 @@ kget native-host uninstall
 
 Depois carregue `browser-extension/` como extensão sem empacotamento (Chrome, Edge, Brave, Chromium) ou como
 complemento temporário (Firefox 128+). Ela adiciona "Download with KGet" ao menu de contexto, um popup com progresso
-ao vivo e interceptação opcional dos downloads do navegador. Os downloads passam pelo daemon (iniciado
+ao vivo e, opcionalmente, interceptação dos downloads do navegador e detecção de mídia. Os downloads passam pelo daemon (iniciado
 automaticamente). Veja [browser-extension/README.md](../browser-extension/README.md).
 
 ### REPL Interativo
@@ -474,18 +477,21 @@ Rode `kget --help` para a lista completa.
 | `--save-credentials` | Salva no chaveiro as senhas usadas por este download |
 | `--credentials <ação> [alvo]` | `list`, `status`, `add <alvo>`, `delete <alvo>` |
 | `-H, --header "Nome: Valor"` | Header HTTP extra (repetível) |
+| `--no-auto-referer` | Não envia a origem da URL como `Referer` nos downloads HTTP; config: `optimization.auto_referer` |
 | `--sha256 <hash>` | Verificar SHA-256 após download |
 | `--checksum <alg:hex>` | Verificar com sha256, sha512, sha1, md5 ou blake3 |
 | `--checksum-url <url>` | Verificar contra um arquivo de checksums (GNU, BSD ou só hash) |
 | `--extract` | Auto-extrair arquivos após download |
 | `--at "HH:MM"` | Agendar download para horário local específico |
 | `--batch <arquivo\|->` | Baixar todas as URLs de um arquivo (ou stdin) |
+| `--glob` | Expande `[01-10]`, `[a-z]`, `[1-9:2]`, `{us,eu}` em URLs http/https/ftp/sftp (no máximo 10000; `\[` é literal; `-O` passa a ser um diretório) |
 | `-j, --jobs <n>` | Downloads simultâneos no modo lote; arquivos por vez em `hf://`/`ollama://` (padrão 4) |
 | `--include`, `--exclude <glob>` | `hf://`: só / pula arquivos que casam (repetível) |
 | `--revision <rev>` | `hf://`: branch, tag ou commit |
 | `--hf-cache` | `hf://`: grava no cache do hub do Hugging Face |
 | `-t, --torrent` | Força torrent |
 | `--list-files` | Torrent: lista numerada de arquivos e sai (`torrent-native`) |
+| `--preview-zip` | Lista os arquivos de um ZIP remoto ou local sem baixá-lo (exige `Range` HTTP para arquivos acima de 8 MiB; respeita `-H`, proxy e `--timeout`; com `--jsonl`, um evento `zip_preview`) |
 | `--select <lista>`, `--select-glob <padrão>` | Torrent: baixa só alguns arquivos (repetível) |
 | `--seed-ratio <r>`, `--seed-time <d>` | Torrent: continua semeando até um ratio / por um tempo (`30m`, `2h`) |
 | `--max-peers`, `--max-seeds`, `--torrent-port`, `--no-dht` | Ajustes do cliente torrent |
@@ -497,7 +503,7 @@ Rode `kget --help` para a lista completa.
 | `--via-daemon` | Roda o download pelo daemon em segundo plano |
 | `--doctor` | Imprime diagnósticos e sai |
 | `--check-update` | Diz se há uma versão nova do KGet (consulta o GitHub, no máximo 3 s; com `--jsonl`, um evento `update`) |
-| `update [--check]` | Atualiza o KGet do jeito que ele foi instalado (Homebrew, Scoop, winget/.msi, cargo, .deb, AppImage, app do macOS ou binário solto), conferindo o SHA256 de cada arquivo; `--check` só mostra os passos |
+| `update [--check] [--yes]` | Atualiza o KGet do jeito que ele foi instalado (Homebrew, Scoop, winget/.msi, cargo, .deb, AppImage, app do macOS ou binário solto), conferindo o SHA256 de cada arquivo; `--check` só mostra os passos; `--yes` troca um binário solto sem perguntar (obrigatório sem terminal ou com `--jsonl`) |
 | `--ftp`, `--sftp`, `--webdav` | Força FTP / SFTP / WebDAV |
 | `--ytdlp` | Rotear pelo yt-dlp (auto-detectado para sites de vídeo) |
 | `--quality <q>` | Qualidade yt-dlp: `best`, `1080p`, `720p`, `480p`, `360p`, `audio` |
@@ -524,7 +530,7 @@ O KGet também é uma biblioteca Rust reutilizável. Adicione ao seu projeto:
 
 ```toml
 [dependencies]
-Kget = "1.9.1"
+Kget = "1.9.3"
 ```
 
 ### API Builder (recomendada)
@@ -599,8 +605,8 @@ Os binários de Linux e Windows são compilados no GitHub Actions; veja o [CONTR
 
 | Flag | Padrão | Adiciona |
 |------|--------|----------|
-| `keychain` | ✅ | Senhas salvas no chaveiro do sistema (Rust puro) |
-| `tui` | ✅ | Interface de terminal `kget tui` (ratatui, Rust puro) |
+| `keychain` | Sim | Senhas salvas no chaveiro do sistema (Rust puro) |
+| `tui` | Sim | Interface de terminal `kget tui` (ratatui, Rust puro) |
 | `gui` | | GUI egui, `torrent-native`, notificações |
 | `torrent-native` | | Cliente BitTorrent embutido (librqbit): seleção de arquivos, seed, estatísticas do swarm |
 | `torrent-transmission` | | Cliente RPC do Transmission |
@@ -627,9 +633,9 @@ cargo fuzz run url                  # fuzzing (cargo-fuzz, nightly; veja fuzz/)
 
 | Plataforma | CLI / TUI / daemon | GUI egui | App Nativo | Extensão de navegador |
 |------------|--------------------|----------|------------|-----------------------|
-| macOS | ✅ | ✅ | ✅ SwiftUI DMG | ✅ Navegadores Chromium, Firefox |
-| Linux | ✅ | ✅ | — | ✅ Navegadores Chromium, Firefox |
-| Windows | ✅ | ✅ | — | ✅ Navegadores Chromium, Firefox |
+| macOS | Sim | Sim | SwiftUI DMG | Navegadores Chromium, Firefox |
+| Linux | Sim | Sim | — | Navegadores Chromium, Firefox |
+| Windows | Sim | Sim | — | Navegadores Chromium, Firefox |
 
 ---
 
@@ -646,6 +652,11 @@ cargo fuzz run url                  # fuzzing (cargo-fuzz, nightly; veja fuzz/)
 - [Dev.to](https://dev.to/davimf7221/kelpsget-v014-modern-download-manager-in-rust-4b9f)
 - [r/rust](https://www.reddit.com/r/rust/comments/1kt69vh/after_5_months_of_development_i_finally_released/)
 - [PitchHut](https://www.pitchhut.com/project/kelpsget)
+
+## Contribuidores
+
+Obrigado a todos que já contribuíram com o KGet, entre eles [yehia2amer](https://github.com/yehia2amer)
+e [gladson](https://github.com/gladson). O [CONTRIBUTORS.md](../CONTRIBUTORS.md) mostra o que cada pessoa trouxe.
 
 ## Licença
 

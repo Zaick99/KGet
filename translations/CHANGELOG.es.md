@@ -7,7 +7,19 @@ Todos los cambios notables en este proyecto serán documentados en este archivo.
 El formato está basado en [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 y este proyecto se adhiere al [Versionado Semántico](https://semver.org/spec/v2.0.0.html).
 
-## [1.9.3] - 2026-12-19
+## [1.9.4-zaick.1] - 2026-12-27
+
+Versión del fork [Zaick99/KGet](https://github.com/Zaick99/KGet), basada en KGet 1.9.3 con sus dos correcciones de
+seguridad. Sustituye a las versiones 1.9.2 y 1.9.3 de este fork, que tenían las correcciones de torrents de abajo pero
+se basaban en KGet 1.9.1.
+
+### Añadido
+- **Borrar el historial de descargas:** la pantalla History de las apps de escritorio (macOS, Windows, Linux) tiene un
+  botón que quita todas las entradas, tras una confirmación. Los archivos descargados se conservan.
+
+### Cambiado
+- **App de escritorio (Linux y Windows):** el botón que restablece los filtros del historial ahora se llama "Clear
+  filters".
 
 ### Corregido
 - **Torrents conectados a muchos peers sin recibir datos:** algunas redes solo dejan pasar los primeros kilobytes de
@@ -17,10 +29,6 @@ y este proyecto se adhiere al [Versionado Semántico](https://semver.org/spec/v2
   repetía las peticiones descartadas, y los peers iban callando uno tras otro. Ahora las repite.
 - **Enlaces magnet parados en 0%:** los peers mudos ya no retrasan la lista de archivos, un problema que la 1.9.2 había
   empeorado. A los peers ocupados se les pregunta de nuevo, y tras 5 minutos sin respuesta la descarga da un error.
-
-## [1.9.2] - 2026-12-19
-
-### Corregido
 - **Torrents que empiezan y luego se paran:** un peer que hacía esperar a KGet por un turno de envío se descartaba tras
   10 segundos de silencio y se reintentaba cada vez más tarde, hasta una hora después, y la descarga se quedaba sin
   buenos peers. Ahora los peers conectados pueden callar 150 segundos; el protocolo permite 2 minutos.
@@ -29,6 +37,112 @@ y este proyecto se adhiere al [Versionado Semántico](https://semver.org/spec/v2
   prueba hasta 400 peers a la vez (128 si el sistema permite pocos archivos abiertos; el límite se sube si es posible).
 - **Varios torrents a la vez:** cada descarga de la app para macOS usaba el puerto 6881 y solo empezaba la primera.
   Sin un puerto en la configuración, KGet usa ahora el primero libre de 6881 a 6889 y después cualquier puerto libre.
+
+## [1.9.3] - 2026-12-26
+
+**Actualización de seguridad: todos deben actualizar.** Corrige dos fallos, descritos en Seguridad, más abajo:
+KGet mostraba y guardaba la contraseña de una URL como `https://usuario:clave@host/archivo` (si usaste una así, cambia
+esa contraseña) y, con `--hf-cache`, un servidor malicioso podía crear o borrar archivos fuera de la caché.
+En Windows con Scoop, si vienes de la 1.9.1 o la 1.9.2, ejecuta `scoop update kget` en lugar de `kget update`.
+Si usas `kget daemon`, reinícialo después de actualizar: `kget daemon stop` y luego `kget daemon`.
+
+### Corregido
+- **`kget update` con Scoop:** desde PowerShell 7, decía que la actualización seguía en una ventana nueva, pero Scoop se
+  detenía allí con "Hash check failed!" y quedaba la versión antigua. En 1.9.1 y 1.9.2, ejecuta `scoop update kget`.
+- **App de escritorio (Linux y Windows):** un nombre largo de archivo o carpeta con acentos, o en
+  otro alfabeto, podía cerrar la ventana. Ahora el corte respeta los caracteres.
+- **Modo interactivo:** un comando desconocido como `não`, o Tab después de un espacio de no
+  separación, ya no cierra `kget --interactive` con un error.
+- **Hugging Face:** un nombre de revisión en otro alfabeto ya no cierra la
+  descarga y, en la biblioteca, `HfRef::parse` devuelve un error para un texto así en vez de un panic.
+- **Daemon:** un mensaje de error con un enlace justo después de comillas curvas o de una letra con
+  acento hacía que el daemon dejara de guardar la cola, y las descargas siguientes se perdían si se
+  cerraba a la fuerza.
+
+### Seguridad
+- **Las contraseñas en URL se mostraban y se guardaban:** el usuario y la contraseña de una URL como
+  `https://usuario:clave@host/archivo` se repetían en los mensajes de error (un inicio de sesión rechazado, por
+  ejemplo), en la terminal, en `--jsonl`, en los errores del daemon y del historial de descargas, en el archivo
+  `.kget` de una descarga parcial y en el progreso que el servidor MCP envía a un agente de IA. Ahora quedan fuera de
+  todo eso. Solo afecta a quien escribió una contraseña dentro de una URL.
+- **Lo que esta versión limpia:** el historial de descargas (`history.db`), la primera vez que se abre, y las
+  descargas completadas de la cola del daemon (`jobs.db`), cuando el daemon se inicia.
+- **Lo que no puede limpiar:** registros y salidas de terminal guardados, el historial de tu shell, copias de
+  seguridad, un historial dañado guardado como `history.db.corrupt` y lo que un agente de IA ya recibió. El archivo
+  `.kget` de una descarga parcial antigua solo se limpia cuando la descarga se reanuda; si renunciaste a ella, borra
+  los archivos `.part` y `.kget`. Los elementos en cola, en pausa, fallidos o cancelados conservan la contraseña en
+  `jobs.db`, porque la necesitan para volver a empezar; `kget queue cancel <id>` (si aún no terminó) y
+  `kget queue remove <id>` la borran. Si una contraseña tuya estuvo en una URL, cámbiala.
+- **`daemon.log` y `daemon.log.1` antiguos:** también pueden tener contraseñas, y esta versión no los limpia. Si usaste
+  una contraseña en una URL con el daemon, detenlo, borra los dos archivos y cambia la contraseña.
+- **Descargas sin terminar de la app de escritorio (Linux y Windows):** los nombres y los textos de error guardados en
+  `gui-downloads.json` por la 1.9.0 a la 1.9.2 pueden tener una contraseña. Se limpian cuando la ventana se abre con
+  el daemon apagado.
+- **`--hf-cache` con un servidor malicioso:** KGet usaba el id de commit enviado por el servidor de Hugging Face como
+  nombre de carpeta, sin comprobarlo. Un servidor malicioso podía hacer que KGet creara o borrara archivos fuera de la
+  caché y, en Windows o en un sistema de archivos sin enlaces simbólicos, escribiera un archivo con el contenido que
+  quisiera. Afecta de la 1.8.0 a la 1.9.2, solo con `--hf-cache` (o `hf_cache` en el daemon y la biblioteca), e
+  importa más si `HF_ENDPOINT` o `KGET_HF_ENDPOINT` apunta a un espejo que no controlas. Ahora el id tiene que ser un
+  id de commit real.
+
+### Desarrollo
+- El CI ejecuta un `kget update` real en Windows: de la 1.9.1 a la última release, con un `kget.exe` suelto, el `.msi` y
+  Scoop, tanto con la 1.9.1 publicada como con el código del pull request.
+
+## [1.9.2] - 2026-12-25
+
+### Añadido
+- **`Referer` automático:** las descargas de archivos por HTTP y HTTPS envían el origen de
+  la URL (`scheme://host[:port]/`) como `Referer`, para los espejos que rechazan peticiones
+  sin él. Un `Referer` indicado con `-H` tiene prioridad; `--no-auto-referer` o
+  `optimization.auto_referer: false` lo desactiva.
+  Contribución de [yehia2amer](https://github.com/yehia2amer) ([#13](https://github.com/davimf721/KGet/pull/13)).
+- **Extensión del navegador, detección de medios:** desactivada por defecto. Al activarla (con
+  acceso a los sitios concedido), la ventana lista los archivos de vídeo y audio de la página
+  con un botón de descarga que envía la página como referrer. Los streams `blob:` no aparecen.
+  Contribución de [yehia2amer](https://github.com/yehia2amer) ([#19](https://github.com/davimf721/KGet/pull/19)).
+- **Patrones en URLs:** con `--glob`, `[01-10]`, `[a-z]`, `[1-9:2]` y `{us,eu}` en URLs http,
+  https, ftp y sftp se convierten en varias descargas, también en archivos de `--batch`. Más
+  de 10000 URLs es un error antes de descargar nada; `\[` y `\{` representan corchetes y llaves
+  literales.
+  Contribución de [yehia2amer](https://github.com/yehia2amer) ([#14](https://github.com/davimf721/KGet/pull/14)).
+- **Vista previa de ZIP:** `kget --preview-zip <URL|archivo>` lista los archivos de un ZIP,
+  también ZIP64, leyendo solo su directorio central (peticiones HTTP `Range` para archivos
+  remotos). Con `--jsonl`, imprime un evento `zip_preview`.
+  Contribución de [yehia2amer](https://github.com/yehia2amer) ([#16](https://github.com/davimf721/KGet/pull/16)).
+
+### Cambiado
+- **`kget update` pregunta antes de reemplazar un binario suelto:** un `kget` copiado a mano
+  solo se reemplaza tras una confirmación en la terminal. `--yes` (`-y`) omite la pregunta; sin
+  terminal, o con `--jsonl`, no se reemplaza nada sin `--yes`.
+
+### Corregido
+- **El progreso del torrent ya no muestra 100% mientras se comprueban los archivos:** la barra,
+  los eventos de `--jsonl` y la línea `PROGRESS:` se quedan en 0%, con el estado
+  "Checking files...", hasta que empieza la descarga. En la app de escritorio, la barra podía
+  quedarse en 100% hasta el final.
+- **Error claro cuando `-O` es un archivo existente y hay varias URL** (`--glob`, `--batch`):
+  indica cuál es el archivo y que ahí `-O` es una carpeta.
+- **`--preview-zip` con servidores que responden 416 o 304:** los archivos pequeños en
+  servidores como WEBrick, que rechazan un rango mayor que el archivo, también se listan.
+- **Extensión del navegador, detección de medios:** la ventana lee la lista de medios detectados al abrirse y cuando
+  la lista cambia, y ya no en cada evento de progreso de una descarga. Un script de detección registrado por otra
+  versión de la extensión ahora se reemplaza.
+- **Extensión del navegador:** la ventana se reconecta cuando el navegador detiene el script de fondo de la extensión.
+
+### Seguridad
+- **Una redirección ya no revela la URL anterior:** cuando un servidor enviaba la descarga a
+  otro host, ese host recibía la URL anterior completa como `Referer`, incluso con un token en
+  la query. Ahora recibe como máximo el origen (`scheme://host[:port]/`), también de un
+  `Referer` indicado con `-H`, y nada cuando la redirección va de `https` a `http`.
+
+### Desarrollo
+- El workflow de release actualiza por sí solo el bucket de Scoop (`davimf721/scoop-kget`) después de la release en
+  GitHub, como el tap de Homebrew. Necesita el secreto `SCOOP_BUCKET_TOKEN` (ver `packaging/README.md`); sin él, el
+  paso se omite con un aviso.
+- El CI y el workflow de release descargan los contenedores de Ubuntu 22.04 y Arch Linux de `mirror.gcr.io`, la caché de
+  Docker Hub mantenida por Google (mismos digests), en lugar de `public.ecr.aws`, cuya cuota para descargas anónimas
+  hacía fallar jobs con "Data limit exceeded".
 
 ## [1.9.1] - 2026-12-18
 
@@ -768,7 +882,7 @@ comportamiento de las descargas son los mismos que en 1.8.0.
   - Badge ISO para archivos ISO con verificación automática de integridad
   - Barra de progreso multi-segmento mostrando conexiones paralelas (C1, C2, C3, C4)
   - Barra de progreso de verificación con tema púrpura y animación de escudo
-  - Indicador de conexiones (⚡ 4x) para modo turbo
+  - Indicador de conexiones (4x) para modo turbo
   - Visualización de velocidad y ETA en tiempo real
   - Estado vacío con iconos de protocolo
   - Entrada de URL en línea única con controles integrados

@@ -588,7 +588,7 @@ fn extension_manifest_is_valid() {
     // Minimal permissions; the rest are requested at runtime.
     assert_eq!(
         strings(&m["permissions"]),
-        ["contextMenus", "nativeMessaging", "storage"]
+        ["contextMenus", "nativeMessaging", "scripting", "storage"]
     );
     assert_eq!(
         strings(&m["optional_permissions"]),
@@ -596,6 +596,8 @@ fn extension_manifest_is_valid() {
     );
     assert_eq!(strings(&m["optional_host_permissions"]), ["<all_urls>"]);
     assert!(m.get("host_permissions").is_none());
+    // Media detection registers its script at runtime, after asking.
+    assert!(m.get("content_scripts").is_none());
     assert_eq!(
         m["browser_specific_settings"]["gecko"]["id"],
         DEFAULT_FIREFOX_EXTENSION_ID
@@ -621,6 +623,7 @@ fn extension_manifest_is_valid() {
         m["options_ui"]["page"].as_str().unwrap().to_string(),
         "background.js".to_string(),
         "lib.js".to_string(),
+        "content.js".to_string(),
     ];
     for v in m["icons"].as_object().unwrap().values() {
         files.push(v.as_str().unwrap().to_string());
@@ -636,8 +639,9 @@ fn extension_manifest_is_valid() {
 /// The extension's JS unit tests (`node --test`), when node is installed.
 #[test]
 fn extension_js_unit_tests() {
-    let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("browser-extension/tests/lib.test.js");
-    let Ok(out) = Command::new("node").arg("--test").arg(&tests).output() else {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("browser-extension/tests");
+    let tests = ["lib.test.js", "media.test.js"].map(|f| dir.join(f));
+    let Ok(out) = Command::new("node").arg("--test").args(&tests).output() else {
         eprintln!("node not found; skipping the extension's JS tests");
         return;
     };
