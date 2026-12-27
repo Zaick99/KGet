@@ -2,7 +2,7 @@
 //! app.)
 //!
 //! [`check`] asks GitHub for the latest release
-//! ([`RELEASES_URL`]) through the shared HTTP client (so the proxy applies),
+//! ([`RELEASES_URL`], this fork's own) through the shared HTTP client (so the proxy applies),
 //! with a [`TIMEOUT`] of 3 seconds for the whole request, and compares its
 //! tag with this build's version. It never panics and never blocks longer
 //! than that: without a network it returns an [`UpdateError`] quickly.
@@ -24,12 +24,12 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 /// The latest release of KGet on GitHub.
-pub const RELEASES_URL: &str = "https://api.github.com/repos/davimf721/KGet/releases/latest";
+pub const RELEASES_URL: &str = "https://api.github.com/repos/Zaick99/KGet/releases/latest";
 /// Where a release lives when the answer has no link.
-pub const RELEASE_PAGE: &str = "https://github.com/davimf721/KGet/releases/tag/";
+pub const RELEASE_PAGE: &str = "https://github.com/Zaick99/KGet/releases/tag/";
 /// The only release links shown as they are; any other becomes
 /// [`RELEASE_PAGE`] plus the tag.
-pub const RELEASE_LINK_PREFIX: &str = "https://github.com/davimf721/KGet/";
+pub const RELEASE_LINK_PREFIX: &str = "https://github.com/Zaick99/KGet/";
 /// Replaces [`RELEASES_URL`].
 pub const UPDATE_URL_ENV: &str = "KGET_UPDATE_URL";
 /// Longest the whole request may take.
@@ -253,8 +253,8 @@ struct Release {
 }
 
 /// `link` is one of KGet's own pages on GitHub ([`RELEASE_LINK_PREFIX`]),
-/// as the browser will read it: `https://github.com/davimf721/KGet/...`
-/// whose path, once normalized, still starts with `/davimf721/KGet/`.
+/// as the browser will read it: `https://github.com/Zaick99/KGet/...`
+/// whose path, once normalized, still starts with `/Zaick99/KGet/`.
 /// Refused: anything the normalization would change (`/../`, `/./`,
 /// `%2e`, a default port), an encoded `/` or `\`, a backslash, white
 /// space or control characters, a user name or a port.
@@ -279,7 +279,7 @@ pub fn is_release_link(link: &str) -> bool {
         && url.port().is_none()
         && url.username().is_empty()
         && url.password().is_none()
-        && url.path().starts_with("/davimf721/KGet/")
+        && url.path().starts_with("/Zaick99/KGet/")
 }
 
 /// Turn a release object into an [`UpdateInfo`] for `current`.
@@ -468,27 +468,27 @@ mod tests {
     #[test]
     fn release_links_stay_in_kgets_repository() {
         for good in [
-            "https://github.com/davimf721/KGet/releases/tag/v1.9.1",
-            "https://github.com/davimf721/KGet/releases",
+            "https://github.com/Zaick99/KGet/releases/tag/v1.9.1",
+            "https://github.com/Zaick99/KGet/releases",
         ] {
             assert!(is_release_link(good), "{good}");
         }
         for bad in [
-            "https://github.com/davimf721/KGet/../../outro/repo",
-            "https://github.com/davimf721/KGet/releases/../../../outro/repo",
-            "https://github.com/davimf721/KGet/./releases",
-            "https://github.com/davimf721/KGet/%2e%2e/%2e%2e/outro/repo",
-            "https://github.com/davimf721/KGet/%2E%2E/outro",
-            "https://github.com/davimf721/KGet/.%2e/outro",
-            "https://github.com/davimf721/KGet/..%2foutro",
-            "https://github.com/davimf721/KGet/..\\..\\outro",
-            "https://github.com/davimf721/KGet/x\ty",
-            "https://github.com/davimf721/KGet/ x",
-            "https://github.com/davimf721/KGet",
-            "https://github.com/davimf721/KGetx/releases",
-            "http://github.com/davimf721/KGet/releases",
-            "https://github.com:443/davimf721/KGet/releases",
-            "https://evil.example/davimf721/KGet/",
+            "https://github.com/Zaick99/KGet/../../outro/repo",
+            "https://github.com/Zaick99/KGet/releases/../../../outro/repo",
+            "https://github.com/Zaick99/KGet/./releases",
+            "https://github.com/Zaick99/KGet/%2e%2e/%2e%2e/outro/repo",
+            "https://github.com/Zaick99/KGet/%2E%2E/outro",
+            "https://github.com/Zaick99/KGet/.%2e/outro",
+            "https://github.com/Zaick99/KGet/..%2foutro",
+            "https://github.com/Zaick99/KGet/..\\..\\outro",
+            "https://github.com/Zaick99/KGet/x\ty",
+            "https://github.com/Zaick99/KGet/ x",
+            "https://github.com/Zaick99/KGet",
+            "https://github.com/Zaick99/KGetx/releases",
+            "http://github.com/Zaick99/KGet/releases",
+            "https://github.com:443/Zaick99/KGet/releases",
+            "https://evil.example/Zaick99/KGet/",
             "javascript:alert(1)",
             "",
         ] {
@@ -498,7 +498,7 @@ mod tests {
 
     #[test]
     fn release_objects() {
-        let body = br#"{"tag_name":"v99.0.0","html_url":"https://github.com/davimf721/KGet/releases/tag/v99.0.0","draft":false,"prerelease":false}"#;
+        let body = br#"{"tag_name":"v99.0.0","html_url":"https://github.com/Zaick99/KGet/releases/tag/v99.0.0","draft":false,"prerelease":false}"#;
         let i = parse_release(body, "1.9.0").unwrap();
         assert!(i.newer);
         assert_eq!(i.latest, "99.0.0");
@@ -510,10 +510,10 @@ mod tests {
         // A link outside KGet's release pages is replaced by the release page.
         for link in [
             "javascript:alert(1)",
-            "http://github.com/davimf721/KGet/releases/tag/v2.0.0",
-            "https://evil.example/davimf721/KGet/",
-            "https://github.com/davimf721/KGet.evil.example/x",
-            "https://github.com/davimf721/KGet/../../outro/repo",
+            "http://github.com/Zaick99/KGet/releases/tag/v2.0.0",
+            "https://evil.example/Zaick99/KGet/",
+            "https://github.com/Zaick99/KGet.evil.example/x",
+            "https://github.com/Zaick99/KGet/../../outro/repo",
         ] {
             let body = serde_json::json!({"tag_name": "v2.0.0", "html_url": link}).to_string();
             let i = parse_release(body.as_bytes(), "1.9.0").unwrap();
@@ -685,7 +685,7 @@ mod tests {
         // Built at run time: not a literal that looks like a secret.
         let secret = format!("p{}x", std::process::id());
         let expected = format!("Basic {}", base64(format!("{user}:{secret}").as_bytes()));
-        let url = "http://kget-update.invalid/repos/davimf721/KGet/releases/latest";
+        let url = "http://kget-update.invalid/repos/Zaick99/KGet/releases/latest";
 
         let (addr, handle) = fake_proxy(expected.clone());
         let proxy = ProxyConfig {

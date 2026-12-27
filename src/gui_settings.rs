@@ -659,7 +659,7 @@ impl SettingsView {
         )
         .on_hover_text(
             "Asks GitHub for the latest release when the app opens, at most once a day, and \
-             shows a notice with its link",
+             shows an Update button next to the version",
         );
 
         ui.add_space(14.0);

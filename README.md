@@ -58,8 +58,9 @@ the security fixes of the original 1.9.3. A torrent with no reachable peers does
   **Run anyway**.
 - **The app is not notarized by Apple**, so macOS blocks it the first time: open it once, then go to *System Settings →
   Privacy & Security* and choose **Open Anyway**.
-- **`kget update` installs the original KGet.** If a newer original version does not include these fixes, get updates
-  from [this fork's releases](https://github.com/Zaick99/KGet/releases) instead.
+- **Updates come from this fork.** The app shows an **Update** button next to the version when
+  [this fork](https://github.com/Zaick99/KGet/releases) has a newer one; `kget update` does the same from a terminal.
+  Versions 1.9.3 and older of this fork look for the original KGet: install 1.9.4-zaick.1 by hand, once.
 - Download only what you have the right to download.
 
 All credit for KGet goes to [davimf721](https://github.com/davimf721) and its contributors. What follows is the original
@@ -257,6 +258,9 @@ kget -a https://releases.ubuntu.com/24.04/ubuntu-24.04-desktop-amd64.iso
 # Quiet mode
 kget -q https://example.com/file.zip
 
+# Hyper mode — at least 16 connections, for servers that limit each one
+kget --hyper https://example.com/large-file.iso
+
 # Interrupted? Run it again — turbo resumes automatically, -c continues a simple download
 kget -c https://example.com/big.iso
 
@@ -276,14 +280,14 @@ kget --check-update
 kget update
 ```
 
-`kget update` finds out how KGet was installed and updates it that way: Homebrew, Scoop and `cargo install`
-run their own upgrade; winget is used when it has the package, else the `.msi` is downloaded and started; the
+`kget update` finds out how KGet was installed and updates it that way, always to this fork's latest release:
+`cargo install` builds it from this repository; the `.msi` is downloaded and started; the
 `.deb` is installed with `sudo apt-get`; an AppImage, the macOS app (Apple Silicon DMG) and a binary copied by
 hand are replaced in place. For a binary copied by hand, KGet asks first: `--yes` skips the question, and is
 needed without a terminal or with `--jsonl`. Every downloaded file is checked against the release's `SHA256SUMS` first. An AUR
-install is left to your AUR helper, and so is anything `kget update` did not install (a build in `target/`, Nix, an
-rpm package, a global Scoop install, a `kget` inside another program's AppImage or app): it says what to run
-instead. On Windows, the installer or package manager opens in its own window and
+install, Homebrew and Scoop have the original KGet, so there `kget update` changes nothing and says where to download
+the fork. It also leaves alone what it did not install (a build in `target/`, Nix, an rpm package, a `kget` inside
+another program's AppImage or app). On Windows, the installer or `cargo` opens in its own window and
 `kget` exits so it can be replaced.
 
 ### Protocols
@@ -672,6 +676,7 @@ Run `kget --help` for the full list.
 | Flag | Description |
 |------|-------------|
 | `-a, --advanced` | Turbo mode — parallel connections, resumable |
+| `--hyper` | Hyper mode — turbo with at least 16 connections, kept busy until the end of the file |
 | `--http-version <v>` | Turbo HTTP version: `auto` (HTTP/2 via ALPN), `1.1`, `2`, `3` (needs an `http3` build); config: `optimization.http_version` |
 | `-O, --output <path>` | Output file or directory |
 | `-q, --quiet` | Minimal output |

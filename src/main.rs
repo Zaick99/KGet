@@ -83,6 +83,10 @@ struct Args {
     #[arg(short = 'a', long = "advanced")]
     advanced: bool,
 
+    /// Hyper mode: like --advanced, with at least 16 connections kept busy to the end
+    #[arg(long = "hyper")]
+    hyper: bool,
+
     /// Use torrent download (magnet links, .torrent files)
     #[arg(short = 't', long = "torrent")]
     torrent: bool,
@@ -405,6 +409,9 @@ struct UpdateArgs {
     /// Print JSON Lines events instead of text
     #[arg(long = "jsonl")]
     jsonl: bool,
+    /// Started by the macOS app: wait until it quits, replace it, open it
+    #[arg(long = "reopen", hide = true, conflicts_with = "check")]
+    reopen: bool,
 }
 
 #[derive(clap::Args, Debug)]
@@ -545,6 +552,10 @@ struct QueueAddArgs {
     /// Parallel, resumable HTTP download
     #[arg(short = 'a', long = "advanced")]
     advanced: bool,
+
+    /// Hyper mode: like --advanced, with at least 16 connections kept busy to the end
+    #[arg(long = "hyper")]
+    hyper: bool,
     /// Expected SHA256 hash
     #[arg(long = "sha256")]
     sha256: Option<String>,
@@ -666,7 +677,8 @@ impl QueueAddArgs {
         } else {
             None
         };
-        job.advanced = self.advanced;
+        job.advanced = self.advanced || self.hyper;
+        job.hyper = self.hyper;
         job.sha256 = self.sha256.clone();
         job.checksum = match self.checksum.as_deref() {
             Some(spec) => Some(runner::parse_checksum_spec(spec)?),
@@ -942,7 +954,8 @@ impl Args {
         let mut job = DownloadJob::new(self.url.clone());
         job.output = self.output.clone();
         job.protocol = self.forced_protocol();
-        job.advanced = self.advanced;
+        job.advanced = self.advanced || self.hyper;
+        job.hyper = self.hyper;
         job.sha256 = self.sha256.clone();
         job.checksum = match self.checksum.as_deref() {
             Some(spec) => Some(runner::parse_checksum_spec(spec)?),
@@ -1119,6 +1132,9 @@ fn real_main() -> Result<i32, BoxError> {
         let mut config = Config::load()?;
         args.overrides().apply(&mut config);
         let jsonl = args.jsonl || u.jsonl;
+        if u.reopen {
+            return Ok(cli::update_and_reopen(&config));
+        }
         return Ok(cli::self_update_with(&config, jsonl, u.check, u.yes));
     }
     if let Some(cmd) = &args.command {

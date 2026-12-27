@@ -301,6 +301,9 @@ pub struct SubmitParams {
     /// Parallel, resumable HTTP download (turbo mode)
     #[serde(alias = "turbo")]
     pub advanced: bool,
+    /// Hyper mode: turbo with more connections (implies `advanced`)
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub hyper: bool,
     /// Expected SHA-256 (hex)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sha256: Option<String>,
@@ -440,6 +443,7 @@ impl SubmitParams {
             filename,
             protocol: job.protocol,
             advanced: job.advanced,
+            hyper: job.hyper,
             sha256: job.sha256.clone(),
             checksum: job
                 .checksum
@@ -664,6 +668,9 @@ mod tests {
         assert!(serde_json::from_value::<SubmitParams>(json!({"url": "u", "bogus": 1})).is_err());
         let t: SubmitParams = serde_json::from_value(json!({"url": "u", "turbo": true})).unwrap();
         assert!(t.advanced);
+        // An older daemon refuses fields it does not know.
+        let text = serde_json::to_string(&t).unwrap();
+        assert!(!text.contains("hyper"), "{text}");
         let s: SubmitParams =
             serde_json::from_value(json!({"url": "u", "scheduled_at": 1797735600u64})).unwrap();
         assert_eq!(s.scheduled_at, Some(1797735600));

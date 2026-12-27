@@ -455,7 +455,7 @@ struct NewDownloadSheet: View {
 
     @State private var url = ""
     @State private var outputPath = ""
-    @State private var useAdvancedMode = false
+    @State private var engine = DownloadEngine.single
     @State private var verifyChecksum = false
     @State private var expectedSHA256 = ""
     @State private var validationError: String?
@@ -506,9 +506,9 @@ struct NewDownloadSheet: View {
                 }
 
                 GlassSection(header: "Options") {
-                    GlassRow(icon: "bolt.fill", iconColor: .orange, title: "Turbo mode",
+                    GlassRow(icon: "bolt.fill", iconColor: .orange, title: "Speed",
                              subtitle: "Download in parallel chunks") {
-                        Toggle("", isOn: $useAdvancedMode).labelsHidden()
+                        EngineButtons(engine: $engine, height: 24)
                     }
 
                     if isISO {
@@ -554,7 +554,7 @@ struct NewDownloadSheet: View {
         .onAppear {
             outputPath   = downloadManager.defaultDownloadPath.path
             verifyChecksum = downloadManager.verifyISOIntegrity
-            useAdvancedMode = downloadManager.useAdvancedByDefault
+            engine = downloadManager.useAdvancedByDefault ? .turbo : .single
             if let link = downloadManager.incomingLink {
                 url = link
                 downloadManager.incomingLink = nil
@@ -584,7 +584,7 @@ struct NewDownloadSheet: View {
     private func startDownload() {
         let ok = downloadManager.startDownload(
             url: url, outputPath: outputPath,
-            advanced: useAdvancedMode, verifyISO: verifyChecksum,
+            advanced: engine.isAdvanced, hyper: engine == .hyper, verifyISO: verifyChecksum,
             expectedSHA256: expectedSHA256
         )
         if ok { dismiss() } else { validationError = downloadManager.lastStartError }

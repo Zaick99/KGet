@@ -14,10 +14,19 @@ segurança. Substitui as versões 1.9.2 e 1.9.3 deste fork, que tinham as corre�
 no KGet 1.9.1.
 
 ### Adicionado
+- **Modo Hyper:** um botão violeta ao lado do Turbo (`kget --hyper`) que usa pelo menos 16 conexões, divide o arquivo em
+  partes menores e mantém todas as conexões ocupadas até o fim. Em servidores que limitam cada conexão, foi de 3 a 4
+  vezes mais rápido que o Turbo nos nossos testes; nos outros, pode ser quase igual. Quando um servidor recusa tantas
+  conexões, o KGet continua com as que ele aceita. O Turbo funciona como antes.
+- **Atualizações deste fork:** o KGet agora procura versões novas deste fork, não do original. Quando há uma, o botão
+  **Update** ao lado da versão a baixa, confere o SHA-256 e a instala. `kget update` faz o mesmo. Com o pacote `.deb`,
+  use `kget update` em um terminal: ele precisa da sua senha. Homebrew, Scoop e AUR têm o KGet original, então nesses
+  casos o KGet só diz onde baixar este fork.
 - **Limpar o histórico de downloads:** a tela History dos apps de desktop (macOS, Windows, Linux) tem um botão que remove
   todas as entradas, depois de uma confirmação. Os arquivos baixados continuam no lugar.
 
 ### Alterado
+- **O Turbo é um botão:** acende em amarelo quando está ligado, e um segundo clique o desliga. Turbo e Hyper se excluem.
 - **App desktop (Linux e Windows):** o botão que limpa os filtros do histórico agora se chama "Clear filters".
 
 ### Corrigido

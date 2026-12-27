@@ -1,34 +1,29 @@
-# Runs a real `kget update` on Windows: installs an older KGet, updates it to
-# the latest GitHub release and checks the version that ends up installed.
-# It installs and removes KGet and Scoop on the machine and needs an elevated
-# shell (GitHub's windows runners have one): run it on CI, not on a computer
-# you use.
+# Runs a real `kget update` on Windows: starts from this checkout built under an
+# older version number, updates it to this fork's latest GitHub release and
+# checks the version that ends up installed. It installs and removes KGet on
+# the machine and needs an elevated shell (GitHub's windows runners have one):
+# run it on CI, not on a computer you use.
 #
-#   pwsh scripts/test-windows-update.ps1 -OldVersion 1.9.1 `
-#       -Kget <kget.exe of this checkout, built as 1.9.1> -Msi <.msi with it>
+#   pwsh scripts/test-windows-update.ps1 -OldVersion 1.9.3 `
+#       -Kget <kget.exe built as 1.9.3> -KgetGui <kget-gui.exe> -Msi <.msi with both>
 #
-# Every round runs twice: with the published -OldVersion, which is what people
-# have installed, and with the code of this checkout built as -OldVersion, so
-# a change that breaks `kget update` fails before it is released.
-#
-# Rounds: a standalone kget.exe with kget-gui.exe next to it, the .msi, and
-# Scoop. Not covered: cargo install (it compiles KGet from crates.io) and
-# winget, which is hidden from the .msi round: a package there can be behind
-# the GitHub release, so the version to expect would not be known.
+# Rounds: a standalone kget.exe with kget-gui.exe next to it, and the .msi. Not
+# covered: cargo install, which compiles KGet.
 #
 # GITHUB_TOKEN, if set, is used only to read the latest release.
 
 param(
     [Parameter(Mandatory)] [string] $OldVersion,
     [Parameter(Mandatory)] [string] $Kget,
+    [Parameter(Mandatory)] [string] $KgetGui,
     [Parameter(Mandatory)] [string] $Msi
 )
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
-$Repo = 'davimf721/KGet'
-$BucketUrl = 'https://github.com/davimf721/scoop-kget'
+$Repo = 'Zaick99/KGet'
 $Kget = (Resolve-Path $Kget).Path
+$KgetGui = (Resolve-Path $KgetGui).Path
 $Msi = (Resolve-Path $Msi).Path
 $InstallDir = Join-Path $env:ProgramFiles 'KGet'
 $Work = Join-Path ([System.IO.Path]::GetTempPath()) "kget-update-test-$PID"
@@ -79,6 +74,9 @@ function Wait-Until([scriptblock] $done, [int] $seconds) {
     return $false
 }
 
+# 1.9.4 of 1.9.4-zaick.1, the part Windows Installer knows.
+function Get-Numbers([string] $version) { $version -replace '-.*$', '' }
+
 function KGetEntries {
     @(Get-ChildItem 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall' |
         Get-ItemProperty | Where-Object { $_.DisplayName -eq 'KGet' })
@@ -104,16 +102,6 @@ function Invoke-Msiexec([string[]] $arguments) {
     }
 }
 
-function Get-ReleaseFile([string] $name) {
-    $file = Join-Path $Work $name
-    Invoke-WebRequest "https://github.com/$Repo/releases/download/v$OldVersion/$name" -OutFile $file `
-        -MaximumRetryCount 3 -RetryIntervalSec 5
-    $line = $Sums | Where-Object { $_ -match "^[0-9a-f]{64}\s+\*?$([regex]::Escape($name))$" }
-    $hash = (Get-FileHash $file -Algorithm SHA256).Hash
-    if (-not $line -or $hash -ne ($line -split '\s+')[0]) { throw "$name does not match SHA256SUMS" }
-    return $file
-}
-
 # After an update, the installed copy must know how it was installed and that
 # there is nothing newer.
 function Test-UpToDate([string] $exe, [string] $installedWith) {
@@ -122,24 +110,20 @@ function Test-UpToDate([string] $exe, [string] $installedWith) {
     Check ($r.Text.Contains("Installed with: $installedWith")) "still installed with $installedWith"
 }
 
-function Test-Standalone([string] $name, [string] $exe, [bool] $asks) {
-    Write-Host "== Standalone, $name"
-    $dir = Join-Path $Work "standalone-$name"
+function Test-Standalone {
+    Write-Host '== Standalone'
+    $dir = Join-Path $Work 'standalone'
     New-Item -ItemType Directory $dir | Out-Null
     $cli = Join-Path $dir 'kget.exe'
     $gui = Join-Path $dir 'kget-gui.exe'
-    Copy-Item $exe $cli
-    Copy-Item $OldGui $gui
+    Copy-Item $Kget $cli
+    Copy-Item $KgetGui $gui
     Check ((VersionOf $cli) -eq $OldVersion) "starts at $OldVersion"
-    $yes = @()
-    if ($asks) {
-        $before = (Get-FileHash $cli).Hash
-        $r = Invoke-Update $cli
-        Check ($r.Code -ne 0 -and $r.Text.Contains('--yes')) 'without a terminal it asks for --yes'
-        Check ((Get-FileHash $cli).Hash -eq $before) 'and changes nothing'
-        $yes = @('--yes')
-    }
-    $r = Invoke-Update $cli $yes
+    $before = (Get-FileHash $cli).Hash
+    $r = Invoke-Update $cli
+    Check ($r.Code -ne 0 -and $r.Text.Contains('--yes')) 'without a terminal it asks for --yes'
+    Check ((Get-FileHash $cli).Hash -eq $before) 'and changes nothing'
+    $r = Invoke-Update $cli @('--yes')
     Check ($r.Code -eq 0) "kget update exit code $($r.Code)"
     $version = VersionOf $cli
     Check ($version -eq $Latest) "kget is now $version (expected $Latest)"
@@ -150,21 +134,19 @@ function Test-Standalone([string] $name, [string] $exe, [bool] $asks) {
     Check ($left.Count -eq 0) "no old or temporary file left ($($left.Name -join ', '))"
 }
 
-function Test-Msi([string] $name, [string] $file) {
-    Write-Host "== Windows installer, $name"
-    Invoke-Msiexec @('/i', "`"$file`"")
+function Test-Msi {
+    Write-Host '== Windows installer'
+    Invoke-Msiexec @('/i', "`"$Msi`"")
     $cli = Join-Path $InstallDir 'kget.exe'
     Check ((VersionOf $cli) -eq $OldVersion) "starts at $OldVersion"
-    $path = $env:PATH
-    $env:PATH = ($path -split ';' | Where-Object { $_ -and -not (Test-Path (Join-Path $_ 'winget.exe')) }) -join ';'
-    try { $r = Invoke-Update $cli } finally { $env:PATH = $path }
+    $r = Invoke-Update $cli
     Check ($r.Code -eq 0) "kget update exit code $($r.Code)"
     Check ($r.Text.Contains('Starting the installer: msiexec')) 'it started the installer'
     # Nothing in Program Files is touched until the installer is done: running
     # kget.exe to ask its version would get in its way.
     $done = Wait-Until {
         $e = KGetEntries
-        $e.Count -eq 1 -and $e[0].DisplayVersion -eq $Latest -and -not (Test-MsiBusy)
+        $e.Count -eq 1 -and $e[0].DisplayVersion -eq (Get-Numbers $Latest) -and -not (Test-MsiBusy)
     } 240
     Check $done "Windows lists KGet $Latest, once"
     if (-not $done) {
@@ -182,77 +164,9 @@ function Test-Msi([string] $name, [string] $file) {
     Check (-not (Test-Path $InstallDir)) 'uninstalled'
 }
 
-function Invoke-Scoop([string[]] $arguments) {
-    & (Join-Path $ScoopDir 'shims\scoop.ps1') @arguments 2>&1 | ForEach-Object { Write-Host "    | $_" }
-}
-
-function BucketVersion([string] $commit) {
-    $json = git -C $Bucket show "${commit}:bucket/kget.json"
-    if ($LASTEXITCODE -ne 0) { return '' }
-    return ($json | Out-String | ConvertFrom-Json).version
-}
-
-function Install-Scoop {
-    Write-Host '== Installing Scoop'
-    $installer = Join-Path $Work 'install-scoop.ps1'
-    Invoke-WebRequest https://get.scoop.sh -OutFile $installer -MaximumRetryCount 3 -RetryIntervalSec 5
-    & $installer -RunAsAdmin -ScoopDir $ScoopDir | Out-Host
-    Invoke-Scoop @('bucket', 'add', 'kget', $BucketUrl)
-    if (-not (Test-Path (Join-Path $Bucket 'bucket\kget.json'))) { throw 'the kget bucket was not added' }
-}
-
-function Test-Scoop([string] $name, [string] $exe, [bool] $fromPowerShell7) {
-    Write-Host "== Scoop, $name"
-    $tip = git -C $Bucket rev-parse '@{upstream}'
-    $expected = BucketVersion $tip
-    Check ($expected -eq $Latest) "the bucket has $expected (latest release: $Latest)"
-    $old = git -C $Bucket log --format=%H $tip | Where-Object { (BucketVersion $_) -eq $OldVersion } | Select-Object -First 1
-    if (-not $old) { throw "no commit of the bucket has $OldVersion" }
-    # Scoop syncs its buckets when the last sync is more than 3 hours old. Keep
-    # it from doing so now, and let it do so for the update, like a machine
-    # that installed KGet some time ago.
-    git -C $Bucket reset --quiet --hard $old
-    Invoke-Scoop @('config', 'last_update', (Get-Date -Format o))
-    Invoke-Scoop @('install', 'kget/kget')
-    $app = Join-Path $ScoopDir 'apps\kget'
-    $cli = Join-Path $app 'current\kget.exe'
-    Copy-Item $exe $cli -Force
-    Check ((VersionOf $cli) -eq $OldVersion) "starts at $OldVersion"
-    Invoke-Scoop @('config', 'last_update', (Get-Date).AddDays(-7).ToString('o'))
-    # Up to 1.9.2 the window inherited the PSModulePath of PowerShell 7, and
-    # Scoop could not check the hash of the new version: those start as from
-    # another terminal, without it. This script runs in PowerShell 7.
-    $modules = $env:PSModulePath
-    if ($fromPowerShell7) { Check ($modules -like '*\powershell\7\Modules*') 'kget update starts from PowerShell 7' }
-    else { Remove-Item Env:PSModulePath }
-    try { $r = Invoke-Update (Join-Path $ScoopDir 'shims\kget.exe') } finally { $env:PSModulePath = $modules }
-    Check ($r.Code -eq 0 -and $r.Text.Contains('Installed with: Scoop')) "kget update exit code $($r.Code)"
-    # Scoop writes this file last; older versions of it called it install.json.
-    $done = Wait-Until {
-        (Test-Path (Join-Path $app "$expected\*install.json")) -and
-            (Get-Item (Join-Path $app 'current')).Target -like "*$expected"
-    } 240
-    Check $done "Scoop's current version is $expected"
-    # The window stays open with "Press Enter to close". Close the one this
-    # round opened, after giving Scoop time to finish the shortcuts.
-    Start-Sleep -Seconds 5
-    $windows = @(Get-CimInstance Win32_Process -Filter "Name = 'powershell.exe'" |
-        Where-Object { $_.CommandLine -like '*scoop update kget*' })
-    Check ($windows.Count -le 1) "at most one update window ($($windows.Count))"
-    $windows | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
-    $version = VersionOf $cli
-    Check ($version -eq $expected) "kget is now $version (expected $expected)"
-    $version = VersionOf (Join-Path $app 'current\kget-gui.exe')
-    Check ($version -eq $expected) "kget-gui is now $version (expected $expected)"
-    if ($expected -eq $Latest) { Test-UpToDate (Join-Path $ScoopDir 'shims\kget.exe') 'Scoop' }
-    Invoke-Scoop @('uninstall', 'kget')
-}
-
 if (Test-Path $InstallDir) { throw "KGet is already installed in $InstallDir" }
 New-Item -ItemType Directory $Work | Out-Null
 New-Item -ItemType File (Join-Path $Work 'empty.txt') | Out-Null
-$ScoopDir = Join-Path $Work 'scoop'
-$Bucket = Join-Path $ScoopDir 'buckets\kget'
 
 # A real update: none of the variables the test suite uses to prevent one.
 foreach ($name in 'KGET_TEST', 'KGET_UPDATE_EXE', 'KGET_UPDATE_URL') {
@@ -268,16 +182,8 @@ Invoke-WebRequest "https://api.github.com/repos/$Repo/releases/latest" -Headers 
     -OutFile (Join-Path $answer 'latest.json') -MaximumRetryCount 3 -RetryIntervalSec 5
 Remove-Item Env:GITHUB_TOKEN -ErrorAction SilentlyContinue
 $Latest = (Get-Content -Raw (Join-Path $answer 'latest.json') | ConvertFrom-Json).tag_name.TrimStart('v')
-if ([version] $Latest -le [version] $OldVersion) { throw "the latest release, $Latest, is not newer than $OldVersion" }
+if ([version] (Get-Numbers $Latest) -le [version] $OldVersion) { throw "the latest release, $Latest, is not newer than $OldVersion" }
 Write-Host "Updating $OldVersion to $Latest"
-
-$Sums = (Invoke-WebRequest "https://github.com/$Repo/releases/download/v$OldVersion/SHA256SUMS-$OldVersion.txt" `
-        -MaximumRetryCount 3 -RetryIntervalSec 5).Content
-if ($Sums -is [byte[]]) { $Sums = [System.Text.Encoding]::UTF8.GetString($Sums) }
-$Sums = $Sums -split "`r?`n"
-$OldCli = Get-ReleaseFile "kget-$OldVersion-windows-x64.exe"
-$OldGui = Get-ReleaseFile "kget-$OldVersion-windows-x64-gui.exe"
-$OldMsi = Get-ReleaseFile "KGet-$OldVersion-windows-x64.msi"
 
 # The runners share addresses, and GitHub allows few anonymous API requests
 # from each one. Ask it once the way users do; the rounds read the same answer
@@ -295,14 +201,8 @@ try {
     $up = Wait-Until { try { $null = Invoke-WebRequest $env:KGET_UPDATE_URL -TimeoutSec 2; $true } catch { $false } } 30
     if (-not $up) { throw 'the local server did not start' }
 
-    # kget update asks before replacing a standalone binary since 1.9.2.
-    Test-Standalone "published $OldVersion" $OldCli ([version] $OldVersion -ge [version] '1.9.2')
-    Test-Standalone 'this checkout' $Kget $true
-    Test-Msi "published $OldVersion" $OldMsi
-    Test-Msi 'this checkout' $Msi
-    Install-Scoop
-    Test-Scoop "published $OldVersion" $OldCli ([version] $OldVersion -gt [version] '1.9.2')
-    Test-Scoop 'this checkout' $Kget $true
+    Test-Standalone
+    Test-Msi
 }
 finally {
     Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue

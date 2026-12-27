@@ -244,7 +244,10 @@ jobs:
       - name: Checksums and notes
         run: |
           set -euo pipefail
-          (cd files && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt)
+          # `kget update` reads the checksums under this name.
+          (cd files && sha256sum * > "../SHA256SUMS-$VERSION.txt")
+          mv "SHA256SUMS-$VERSION.txt" files/
+          cat "files/SHA256SUMS-$VERSION.txt"
           awk -v v="$VERSION" 'index($0, "## [" v "]") == 1 { on=1; next } on && /^## \[/ { exit } on' CHANGELOG.md > notes.md
           [ -s notes.md ]
           cat >> notes.md <<EOF
@@ -266,9 +269,11 @@ jobs:
           **The files are not signed.** macOS: drag KGet to *Applications*, open it, then *System Settings → Privacy &
           Security* → **Open Anyway**. Windows: *More info* → **Run anyway**.
 
-          \`kget update\` installs the original KGet: get this fork's updates from this page.
+          **Updates:** from this version on, KGet looks for new versions of this fork: the **Update** button next to the
+          version in the app, or \`kget update\`. Versions 1.9.3 and older of this fork look for the original KGet: install
+          this one by hand, once.
 
-          **SHA-256:** the checksums of all files are in \`SHA256SUMS.txt\`.
+          **SHA-256:** the checksums of all files are in \`SHA256SUMS-$VERSION.txt\`.
           EOF
           cat notes.md
       - uses: actions/upload-artifact@v4

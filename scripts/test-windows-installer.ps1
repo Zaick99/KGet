@@ -4,18 +4,20 @@
 # on a computer you use.
 #
 #   pwsh scripts/test-windows-installer.ps1 -Msi <file.msi> [-Version X.Y.Z]
-#       [-UpgradeMsi <file.msi> -UpgradeVersion X.Y.Z]
+#       [-UpgradeMsi <file.msi> -UpgradeVersion X.Y.Z] [-SameVersionMsi <file.msi>]
 #
 # Rounds: everything (the default for a silent install); without the "Add kget
 # to PATH" feature (ADDLOCAL=Main), which must leave PATH alone; and, with
 # -UpgradeMsi (the same files built with a higher -Version), an upgrade over
-# -Msi followed by a downgrade attempt that must be refused.
+# -Msi followed by a downgrade attempt that must be refused; and, with
+# -SameVersionMsi (another build of the same version), that one over -Msi.
 
 param(
     [Parameter(Mandatory)] [string] $Msi,
     [string] $Version,
     [string] $UpgradeMsi,
-    [string] $UpgradeVersion
+    [string] $UpgradeVersion,
+    [string] $SameVersionMsi
 )
 
 $ErrorActionPreference = 'Stop'
@@ -117,6 +119,17 @@ Test-Installed $false
 Write-Host '== Uninstall'
 Invoke-Msiexec @('/x', "`"$Msi`"") (Join-Path $Logs 'uninstall-main.log')
 Test-Removed
+
+if ($SameVersionMsi) {
+    $SameVersionMsi = (Resolve-Path $SameVersionMsi).Path
+    Write-Host "== Another build of $Version over it"
+    Invoke-Msiexec @('/i', "`"$Msi`"") (Join-Path $Logs 'same-old.log')
+    Invoke-Msiexec @('/i', "`"$SameVersionMsi`"") (Join-Path $Logs 'same-new.log')
+    Test-Installed $true
+    Write-Host '== Uninstall'
+    Invoke-Msiexec @('/x', "`"$SameVersionMsi`"") (Join-Path $Logs 'same-uninstall.log')
+    Test-Removed
+}
 
 if ($UpgradeMsi) {
     if (-not $UpgradeVersion) { throw '-UpgradeMsi needs -UpgradeVersion' }

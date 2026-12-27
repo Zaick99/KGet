@@ -76,8 +76,10 @@ keeps them).
 
 When a newer KGet is out, the status bar also says "KGet 1.9.1 is available": click it to open the release page in
 the browser, or **×** to hide it until the next start. The app asks GitHub at most once a day, through the proxy in
-[Settings](#settings), and remembers the answer in `update-check.json` in the config folder; nothing is downloaded
-or installed. **Updates** in Settings turns the check off (`gui.check_updates`); `kget --check-update` asks from the
+[Settings](#settings), and remembers the answer in `update-check.json` in the config folder. An **Update** button then
+appears next to the version, at the bottom left: a click downloads the new version from this fork, checks it and puts it
+in place of this one; close KGet and open it again to use it. Nothing is downloaded before that click. A `.deb` install
+needs `kget update` in a terminal, which asks for the password. **Updates** in Settings turns the check off (`gui.check_updates`); `kget --check-update` asks from the
 command line.
 
 KGet runs once: opening it again (or opening a `kget://` link, or a file you open with it) brings the open window to
@@ -108,7 +110,9 @@ The row under the field sets the download:
 
 - **Save to**: the folder. Click it to choose another; the app remembers it (`gui.download_dir`). Without one, it
   starts in the daemon's folder (`daemon.download_dir`) when that is set, else the system Downloads folder.
-- **Turbo**: several connections at once, resumable (`kget -a`). On by default.
+- **Turbo** (yellow): several connections at once, resumable (`kget -a`). On by default.
+- **Hyper** (violet): at least 16 connections, kept busy until the end of the file (`kget --hyper`). Faster on servers
+  that limit each connection. Turning on one of the two turns off the other; a click on the one that is on turns it off.
 - **Verify** (on by default): checks the SHA-256 of the file when it finishes. Without an expected checksum, only
   ISO files are hashed. With it on, a **SHA256** field takes the expected checksum, and a mismatch fails the
   download and removes the file, FTP and SFTP included.
@@ -121,7 +125,7 @@ The row under the field sets the download:
 
 <!-- SCREENSHOT: desktop-cards.png: cards in several states (downloading with the speed graph, completed with SHA256, failed with its error) -->
 
-Each download is a card with its name, its type (TORRENT, ISO, TURBO), its state and its link. A running download
+Each download is a card with its name, its type (TORRENT, ISO, TURBO, HYPER), its state and its link. A running download
 shows the progress bar, the percent, a small speed graph, the speed and the time left. The buttons depend on the
 state:
 

@@ -9,6 +9,8 @@ use std::time::Instant;
 // Entry point
 // ============================================================================
 
+#[path = "gui_engine.rs"]
+mod engine;
 #[path = "gui_history.rs"]
 mod history;
 #[path = "gui_login.rs"]
@@ -46,6 +48,7 @@ mod tray {
     }
 }
 
+use engine::Engine;
 use kget::single_instance::{self, Claim};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -766,6 +769,44 @@ fn spawn_update_check(ctx: egui::Context) -> mpsc::Receiver<kget::update::Update
     rx
 }
 
+/// News from the thread that updates KGet.
+enum UpdateProgress {
+    Status(String),
+    /// What to tell the user; the button comes back to try again.
+    Ended {
+        text: String,
+        retry: bool,
+    },
+}
+
+/// Update this copy of KGet on its own thread, after a click.
+fn spawn_update(ctx: egui::Context) -> mpsc::Receiver<UpdateProgress> {
+    use kget::self_update::Outcome;
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let config = kget::config::Config::load().unwrap_or_default();
+        let status = |text: String| {
+            let _ = tx.send(UpdateProgress::Status(text));
+            ctx.request_repaint();
+        };
+        let (text, retry) = match kget::self_update::update_app(&config.proxy, &status) {
+            Ok(Outcome::Updated | Outcome::Finished { .. }) => (
+                "KGet is updated: close it and open it again".to_string(),
+                false,
+            ),
+            Ok(Outcome::Started) => (
+                "Close KGet so that the installer can replace it".to_string(),
+                false,
+            ),
+            Ok(Outcome::Manual(text)) => (text, true),
+            Err(e) => (format!("KGet was not updated: {e}"), true),
+        };
+        let _ = tx.send(UpdateProgress::Ended { text, retry });
+        ctx.request_repaint();
+    });
+    rx
+}
+
 /// The page the notice opens: the release's own link when it is one of
 /// KGet's pages, else the release page of its tag. The answer may come from
 /// `update-check.json`, so it is checked again here.
@@ -1120,6 +1161,10 @@ impl DownloadItem {
         self.save_login = None;
     }
 
+    fn engine(&self) -> Engine {
+        Engine::of(self.is_advanced, self.options.hyper)
+    }
+
     /// How it is kept in the app's list across restarts; `None` when it is
     /// not kept (finished, or a job of the daemon).
     fn saved(&self) -> Option<saved::SavedDownload> {
@@ -1137,6 +1182,7 @@ impl DownloadItem {
             output_path: self.output_path.clone(),
             filename: self.filename.clone(),
             is_advanced: self.is_advanced,
+            hyper: self.options.hyper,
             verify_integrity: self.verify_integrity,
             expected_sha256: self.expected_sha256.clone(),
             tags: self.options.tags.clone(),
@@ -1165,6 +1211,7 @@ impl DownloadItem {
         );
         item.options.tags = kept.tags;
         item.options.torrent = kept.torrent;
+        item.options.hyper = kept.hyper;
         item.scheduled_at = kept.scheduled_at;
         item.status = match kept.state {
             saved::SavedState::Interrupted => DownloadStatus::Paused,
@@ -1341,7 +1388,8 @@ pub struct KGetGui {
     // Input state
     url: String,
     output_path: String,
-    is_advanced: bool,
+    /// Turbo, Hyper or neither, for the next download
+    engine: Engine,
     verify_iso: bool,
     expected_sha256: String,
     /// "Start at" field: empty = now, else `HH:MM` or a date and time
@@ -1404,6 +1452,8 @@ pub struct KGetGui {
     update_rx: Option<mpsc::Receiver<kget::update::UpdateInfo>>,
     /// A newer KGet, until the notice is dismissed
     update: Option<kget::update::UpdateInfo>,
+    /// The update started with the button next to the version
+    updating: Option<mpsc::Receiver<UpdateProgress>>,
     /// The app's list of unfinished local downloads ([`saved`])
     saved: SavedList,
 
@@ -1430,7 +1480,7 @@ impl KGetGui {
         Self {
             url: String::new(),
             output_path,
-            is_advanced: true,
+            engine: Engine::default(),
             verify_iso: true,
             expected_sha256: String::new(),
             start_at: String::new(),
@@ -1468,6 +1518,7 @@ impl KGetGui {
             when_done_alerted: false,
             update_rx: Some(spawn_update_check(ctx.clone())),
             update: None,
+            updating: None,
             saved: SavedList::new(saved::default_path()),
             logo_texture,
             download_tx,
@@ -1984,8 +2035,12 @@ impl KGetGui {
                 }
             },
         };
+        let hyper = self.engine == Engine::Hyper;
         let options = match self.start_options() {
-            Ok(options) => options,
+            Ok(mut options) => {
+                options.hyper = hyper;
+                options
+            }
             Err(e) => {
                 self.validation_error = Some(e);
                 return;
@@ -2021,7 +2076,7 @@ impl KGetGui {
                     self.next_download_id,
                     self.url.clone(),
                     final_output_path.clone(),
-                    self.is_advanced,
+                    self.engine.is_advanced(),
                     self.verify_iso || expected_sha256.is_some(),
                     expected_sha256.clone(),
                 );
@@ -2043,7 +2098,7 @@ impl KGetGui {
                         id,
                         url: self.url.clone(),
                         output_path: final_output_path,
-                        is_advanced: self.is_advanced,
+                        is_advanced: self.engine.is_advanced(),
                         verify_iso: self.verify_iso || expected_sha256.is_some(),
                         expected_sha256,
                         scheduled_at,
@@ -2523,13 +2578,30 @@ impl KGetGui {
         ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
             ui.add_space(10.0);
             ui.horizontal(|ui| {
-                ui.add_space(14.0);
+                // The version and the Update button just fit the sidebar.
+                ui.spacing_mut().item_spacing.x = 5.0;
+                ui.add_space(5.0);
                 let version = env!("CARGO_PKG_VERSION");
                 ui.label(
-                    egui::RichText::new(format!("v{version}"))
+                    egui::RichText::new(format!("v{version} (Forked)"))
                         .size(10.0)
                         .color(c.text_muted),
                 );
+                if self.updating.is_some() {
+                    ui.add(egui::Spinner::new().size(12.0));
+                } else if let Some(info) = &self.update {
+                    let help = format!(
+                        "Update to KGet {}: download it, check it and put it in place of this one",
+                        info.latest
+                    );
+                    if engine::update_button(ui, c.accent)
+                        .on_hover_text(help)
+                        .clicked()
+                    {
+                        self.updating = Some(spawn_update(ui.ctx().clone()));
+                        self.status_text = "Updating KGet…".into();
+                    }
+                }
             });
             ui.add_space(4.0);
             self.render_queue_status(ui, c);
@@ -2733,7 +2805,7 @@ impl KGetGui {
                     ui.label(egui::RichText::new("↓").size(16.0).color(c.accent));
                     ui.add_space(4.0);
 
-                    let url_width = (ui.available_width() - 130.0).max(200.0);
+                    let url_width = (ui.available_width() - 330.0).max(160.0);
                     let response = ui.add(
                         egui::TextEdit::singleline(&mut self.url)
                             .hint_text("Paste or drop a URL…")
@@ -2755,13 +2827,18 @@ impl KGetGui {
                         self.clipboard_banner = None;
                     }
 
+                    ui.add_space(2.0);
+                    engine::buttons(ui, &mut self.engine, c.text_secondary);
+                    ui.add_space(2.0);
+
                     let dl_btn = egui::Button::new(
                         egui::RichText::new("Download")
                             .color(egui::Color32::WHITE)
                             .size(13.0),
                     )
                     .fill(c.accent)
-                    .min_size(egui::vec2(90.0, 26.0));
+                    .corner_radius(8.0)
+                    .min_size(egui::vec2(90.0, engine::BUTTON_HEIGHT));
 
                     if ui.add_enabled(!self.url.is_empty(), dl_btn).clicked() {
                         self.start_download();
@@ -2795,17 +2872,6 @@ impl KGetGui {
 
                     ui.add_space(6.0);
                     ui.separator();
-                    ui.add_space(6.0);
-
-                    let turbo_color = if self.is_advanced {
-                        c.warning
-                    } else {
-                        c.text_muted
-                    };
-                    ui.checkbox(&mut self.is_advanced, "");
-                    ui.label(egui::RichText::new("Turbo").size(12.0).color(turbo_color))
-                        .on_hover_text("Multi-connection parallel download");
-
                     ui.add_space(6.0);
 
                     let verify_color = if self.verify_iso {
@@ -3069,9 +3135,11 @@ impl KGetGui {
                         ui.add_space(2.0);
                         Self::render_type_badge(ui, "ISO", c.purple);
                     }
-                    if download.is_advanced && !download.is_torrent {
+                    if let Some((name, color)) = download.engine().badge()
+                        && !download.is_torrent
+                    {
                         ui.add_space(2.0);
-                        Self::render_type_badge(ui, "TURBO", c.warning);
+                        Self::render_type_badge(ui, name, color);
                     }
 
                     // Right side: status label + action buttons
@@ -3184,7 +3252,11 @@ impl KGetGui {
                                     ui.label(
                                         egui::RichText::new(format!(
                                             "{}x connections",
-                                            download.connections
+                                            if download.options.hyper {
+                                                download.connections.max(16)
+                                            } else {
+                                                download.connections
+                                            }
                                         ))
                                         .size(11.0)
                                         .color(c.warning),
@@ -3447,14 +3519,6 @@ impl KGetGui {
                     c.text_muted
                 }),
         );
-
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.label(
-                egui::RichText::new(&self.status_text)
-                    .size(11.0)
-                    .color(c.text_muted),
-            );
-        });
     }
 }
 
@@ -3528,6 +3592,18 @@ impl eframe::App for KGetGui {
                 }
                 Err(mpsc::TryRecvError::Disconnected) => self.update_rx = None,
                 Err(mpsc::TryRecvError::Empty) => {}
+            }
+        }
+        while let Some(news) = self.updating.as_ref().and_then(|rx| rx.try_recv().ok()) {
+            match news {
+                UpdateProgress::Status(text) => self.status_text = text,
+                UpdateProgress::Ended { text, retry } => {
+                    self.status_text = text;
+                    self.updating = None;
+                    if !retry {
+                        self.update = None;
+                    }
+                }
             }
         }
         self.persist_saved(false);
@@ -3645,6 +3721,12 @@ impl eframe::App for KGetGui {
                             self.clear_completed();
                         }
                         self.render_update_notice(ui, &c);
+                        // Last, in the space that is left.
+                        let text = egui::RichText::new(&self.status_text)
+                            .size(11.0)
+                            .color(c.text_muted);
+                        ui.add(egui::Label::new(text).truncate())
+                            .on_hover_text(&self.status_text);
                     });
                 });
             });
@@ -3835,15 +3917,15 @@ mod tests {
             newer: true,
             url: url.into(),
         };
-        let page = "https://github.com/davimf721/KGet/releases/tag/v1.9.1";
+        let page = "https://github.com/Zaick99/KGet/releases/tag/v1.9.1";
         assert_eq!(release_link(&info(page)), page);
         for bad in [
             "javascript:alert(1)",
             "file:///etc/passwd",
-            "https://evil.example/davimf721/KGet/",
-            "https://github.com/davimf721/KGet/ x",
-            "https://github.com/davimf721/KGet/../../outro/repo",
-            "https://github.com/davimf721/KGet/%2e%2e/%2e%2e/outro/repo",
+            "https://evil.example/Zaick99/KGet/",
+            "https://github.com/Zaick99/KGet/ x",
+            "https://github.com/Zaick99/KGet/../../outro/repo",
+            "https://github.com/Zaick99/KGet/%2e%2e/%2e%2e/outro/repo",
             "",
         ] {
             assert_eq!(release_link(&info(bad)), page, "{bad}");
@@ -4087,6 +4169,8 @@ mod tests {
         item.progress = 0.427;
         item.total_bytes = Some(4096);
         item.options.tags = vec!["iso".into()];
+        item.is_advanced = true;
+        item.options.hyper = true;
         item.options.login = Some(kget::app::Login {
             user: "alice".into(),
             password: GUI_FIXTURE.into(),
@@ -4107,6 +4191,7 @@ mod tests {
         assert_eq!(back.url, "ftp://alice@files.example.com/a.iso");
         assert_eq!(back.output_path, "/data/a.iso");
         assert!(back.is_advanced && back.local);
+        assert_eq!(back.engine(), Engine::Hyper);
         assert_eq!(back.options.tags, vec!["iso".to_string()]);
         assert!(back.options.login.is_none());
         assert_eq!(back.total_size, format_bytes(4096));
@@ -4655,6 +4740,34 @@ mod tests {
             let out = screen.frame(|ctx| g.quit_requested(ctx, uses_daemon));
             assert!(g.quit.get() && !g.asking);
             assert!(commands(&out).contains(&egui::ViewportCommand::Close));
+        }
+    }
+
+    #[test]
+    fn turbo_and_hyper_exclude_each_other() {
+        let engine = Cell::new(Engine::default());
+        let mut screen = Screen::new();
+        let draw = |ctx: &egui::Context| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    let mut chosen = engine.get();
+                    engine::buttons(ui, &mut chosen, egui::Color32::GRAY);
+                    engine.set(chosen);
+                });
+            });
+        };
+        assert_eq!(engine.get(), Engine::Turbo);
+        for (click, expected) in [
+            ("Hyper", Engine::Hyper),
+            ("Turbo", Engine::Turbo),
+            ("Turbo", Engine::Single),
+            ("Hyper", Engine::Hyper),
+        ] {
+            let out = screen.frame(draw);
+            screen.click(&out, click);
+            screen.frame(draw);
+            screen.frame(draw);
+            assert_eq!(engine.get(), expected, "after a click on {click}");
         }
     }
 

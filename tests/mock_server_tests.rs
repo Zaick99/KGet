@@ -947,6 +947,124 @@ mod turbo {
         assert!(!dir.path().join("ws.bin.kget").exists());
     }
 
+    /// Serves `body` to two requests at a time, slowly, and answers 503 to
+    /// the others. Returns its address and how many it refused.
+    fn two_at_a_time(body: Vec<u8>) -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+        use std::io::{BufRead, BufReader, Write};
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let (busy, refused) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+        let (body, counter) = (Arc::new(body), refused.clone());
+        std::thread::spawn(move || {
+            for mut stream in listener.incoming().flatten() {
+                let (body, busy, refused) = (body.clone(), busy.clone(), refused.clone());
+                std::thread::spawn(move || -> std::io::Result<()> {
+                    let mut lines = BufReader::new(stream.try_clone()?).lines();
+                    while let Some(Ok(request)) = lines.next() {
+                        let mut range = (0, body.len());
+                        for line in lines.by_ref().map_while(Result::ok) {
+                            if line.is_empty() {
+                                break;
+                            }
+                            let line = line.to_ascii_lowercase();
+                            if let Some(r) = line.strip_prefix("range: bytes=") {
+                                let (a, b) = r.split_once('-').unwrap();
+                                range = (a.parse().unwrap(), b.parse::<usize>().unwrap() + 1);
+                            }
+                        }
+                        if request.starts_with("HEAD") {
+                            let head = "HTTP/1.1 200 OK\r\nAccept-Ranges: bytes\r\nETag: \"x\"";
+                            write!(stream, "{head}\r\nContent-Length: {}\r\n\r\n", body.len())?;
+                            continue;
+                        }
+                        if busy.fetch_add(1, Ordering::SeqCst) >= 2 {
+                            busy.fetch_sub(1, Ordering::SeqCst);
+                            refused.fetch_add(1, Ordering::SeqCst);
+                            stream.write_all(
+                                b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\n\r\n",
+                            )?;
+                            continue;
+                        }
+                        let (start, end) = range;
+                        let sent: std::io::Result<()> = (|| {
+                            write!(
+                                stream,
+                                "HTTP/1.1 206 Partial Content\r\nETag: \"x\"\r\nContent-Length: {}\r\n\
+                                 Content-Range: bytes {start}-{}/{}\r\n\r\n",
+                                end - start,
+                                end - 1,
+                                body.len()
+                            )?;
+                            for piece in body[start..end].chunks(64 * 1024) {
+                                stream.write_all(piece)?;
+                                std::thread::sleep(Duration::from_millis(70));
+                            }
+                            Ok(())
+                        })();
+                        busy.fetch_sub(1, Ordering::SeqCst);
+                        sent?;
+                    }
+                    Ok(())
+                });
+            }
+        });
+        (base, counter)
+    }
+
+    /// Hyper opens 16 connections. A server that takes only two must not
+    /// make the download fail: the refused workers leave.
+    #[test]
+    fn hyper_goes_on_with_the_connections_the_server_takes() {
+        let body = pattern(8 * MIB);
+        let (base, refused) = two_at_a_time(body.clone());
+        let dir = TempDir::new().unwrap();
+        let out = dir.path().join("few.bin");
+        let mut dl = AdvancedDownloader::new(
+            format!("{base}/few.bin"),
+            out.to_string_lossy().into_owned(),
+            true,
+            ProxyConfig::default(),
+            optimizer(4),
+        )
+        .unwrap();
+        dl.set_hyper(true).unwrap();
+        run(dl).unwrap();
+        assert_eq!(fs::read(&out).unwrap(), body);
+        let refused = refused.load(std::sync::atomic::Ordering::SeqCst);
+        assert!(refused > 0, "more than two connections were tried");
+    }
+
+    /// A file of a few megabytes is one or two chunks for turbo; hyper
+    /// spreads it, and nothing changes for turbo.
+    #[tokio::test]
+    async fn only_hyper_spreads_a_small_file() {
+        for (hyper, chunks) in [(false, 2), (true, 6)] {
+            let server = MockServer::start().await;
+            let body = pattern(6 * MIB);
+            let ranges = Ranges::new(&body);
+            ranges.mount(&server, "/small.bin").await;
+            let dir = TempDir::new().unwrap();
+            let out = dir.path().join("small.bin");
+            let mut dl = AdvancedDownloader::new(
+                format!("{}/small.bin", server.uri()),
+                out.to_string_lossy().into_owned(),
+                true,
+                ProxyConfig::default(),
+                optimizer(4),
+            )
+            .unwrap();
+            dl.set_hyper(hyper).unwrap();
+            tokio::task::spawn_blocking(move || run(dl))
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(fs::read(&out).unwrap(), body);
+            assert_eq!(ranges.seen().len(), chunks, "hyper: {hyper}");
+        }
+    }
+
     #[tokio::test]
     async fn resumes_a_1_7_1_state_file() {
         let server = MockServer::start().await;

@@ -665,7 +665,8 @@ impl Service {
         validate_source(&url)?;
         let mut job = DownloadJob::new(url);
         job.protocol = p.protocol;
-        job.advanced = p.advanced;
+        job.advanced = p.advanced || p.hyper;
+        job.hyper = p.hyper;
         job.sha256 = p.sha256.map(|s| s.trim().to_ascii_lowercase());
         if let Some(h) = &job.sha256
             && (h.len() != 64 || !h.bytes().all(|b| b.is_ascii_hexdigit()))

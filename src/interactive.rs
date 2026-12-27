@@ -70,6 +70,7 @@ const COMMANDS: &[&str] = &[
 const DOWNLOAD_FLAGS: &[&str] = &[
     "--advanced",
     "--turbo",
+    "--hyper",
     "--no-turbo",
     "--output",
     "--quiet",
@@ -209,6 +210,7 @@ struct DownloadArgs {
     output: Option<String>,
     quiet: bool,
     advanced: Option<bool>,
+    hyper: bool,
     forced: Option<Protocol>,
     sha256: Option<String>,
     checksum: Option<String>,
@@ -260,7 +262,8 @@ fn parse_download_args(parts: &[&str]) -> Result<DownloadArgs, String> {
         let flag = parts[i];
         match flag {
             "-a" | "--advanced" | "--turbo" => args.advanced = Some(true),
-            "--no-turbo" => args.advanced = Some(false),
+            "--hyper" => (args.advanced, args.hyper) = (Some(true), true),
+            "--no-turbo" => (args.advanced, args.hyper) = (Some(false), false),
             "-q" | "--quiet" => args.quiet = true,
             "-c" | "--continue" => args.resume = true,
             "--no-clobber" => args.no_clobber = true,
@@ -366,6 +369,7 @@ fn build_job(s: &Session, a: &DownloadArgs, url: &str) -> Result<DownloadJob, Bo
     job.duplicates = a.duplicates;
     job.dedupe = a.dedupe;
     job.advanced = a.advanced.unwrap_or(s.turbo);
+    job.hyper = a.hyper;
     job.protocol = a.forced;
     job.sha256 = a.sha256.clone();
     job.checksum = match &a.checksum {
@@ -1139,6 +1143,7 @@ download [flags] <url> [url…]      (aliases: get, dl — or just paste a URL)
   .meta4/.metalink, video sites (yt-dlp), hf:// (Hugging Face) and ollama://.
 
   -a, --turbo / --no-turbo  Parallel connections on/off (default: 'set turbo')
+  --hyper                   Turbo with at least 16 connections
   -o, --output <path>       File or directory (default: 'cd' directory)
   -c, --continue            Resume <file>.part
       --no-clobber          Skip if the file already exists

@@ -91,8 +91,6 @@ use std::os::windows::fs::FileExt;
 
 type BoxError = Box<dyn Error + Send + Sync>;
 
-/// Minimum chunk size for parallel downloads (4 MB)
-const MIN_CHUNK_SIZE: u64 = 4 * 1024 * 1024;
 /// Maximum chunk size for parallel downloads (64 MB)
 const MAX_CHUNK_SIZE: u64 = 64 * 1024 * 1024;
 /// Received bytes are buffered per connection and written in blocks this big
@@ -104,10 +102,35 @@ const MIN_SPLIT: u64 = 512 * 1024;
 // The owner of a split range may hold up to WRITE_BUF unwritten bytes (plus
 // one more piece) past its recorded position; the split point must be beyond.
 const _: () = assert!(MIN_SPLIT >= 2 * WRITE_BUF as u64);
-/// A range must have been in flight this long before it can be split
-const STEAL_GRACE: Duration = Duration::from_secs(1);
-/// Only ranges expected to need at least this long are worth splitting
-const STEAL_MIN_ETA: Duration = Duration::from_secs(2);
+/// With more workers than this, one that keeps failing while others receive
+/// data stops early: the server probably limits the connections per client
+const KEEP_TRYING_WORKERS: usize = 4;
+/// Least connections of a hyper download; a higher `max_connections` counts
+const HYPER_CONNECTIONS: usize = 16;
+
+/// How the work is divided: turbo or hyper.
+struct Tuning {
+    /// Minimum chunk size
+    min_chunk: u64,
+    /// A range must have been in flight this long before it can be split
+    steal_grace: Duration,
+    /// Only ranges expected to need at least this long are worth splitting
+    steal_min_eta: Duration,
+}
+
+const TURBO: Tuning = Tuning {
+    min_chunk: 4 * 1024 * 1024,
+    steal_grace: Duration::from_secs(1),
+    steal_min_eta: Duration::from_secs(2),
+};
+
+/// Small chunks spread a file of a few megabytes over all the connections,
+/// and the early steals keep them busy until the end.
+const HYPER: Tuning = Tuning {
+    min_chunk: 1024 * 1024,
+    steal_grace: Duration::from_millis(300),
+    steal_min_eta: Duration::from_millis(600),
+};
 /// Range requests multiplexed over each HTTP/2 (or HTTP/3) connection
 const H2_STREAMS_PER_CONN: usize = 4;
 /// Interval of the progress / cancellation ticker
@@ -461,6 +484,7 @@ pub struct AdvancedDownloader {
     max_retries: u32,
     timeout_secs: u64,
     http_version: HttpVersion,
+    hyper: bool,
 }
 
 impl AdvancedDownloader {
@@ -518,6 +542,7 @@ impl AdvancedDownloader {
             max_retries: http::DEFAULT_RETRIES,
             timeout_secs: http::DEFAULT_TIMEOUT_SECS,
             http_version: HttpVersion::Auto,
+            hyper: false,
         })
     }
 
@@ -640,6 +665,32 @@ impl AdvancedDownloader {
         Ok(())
     }
 
+    /// Hyper mode: at least 16 connections, smaller chunks, earlier work
+    /// stealing and wide HTTP/2 windows. If the server refuses some of the
+    /// connections, the download goes on with the others.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the proxy is enabled but invalid.
+    pub fn set_hyper(&mut self, hyper: bool) -> Result<(), BoxError> {
+        self.hyper = hyper;
+        self.client = http::build_async_download_client(&self.proxy, &self.client_options())?;
+        Ok(())
+    }
+
+    fn connections(&self) -> usize {
+        let configured = self.optimizer.max_connections();
+        if self.hyper {
+            configured.max(HYPER_CONNECTIONS)
+        } else {
+            configured
+        }
+    }
+
+    fn tuning(&self) -> &'static Tuning {
+        if self.hyper { &HYPER } else { &TURBO }
+    }
+
     /// Maximum consecutive failed attempts per chunk without progress (default 3).
     pub fn set_retries(&mut self, retries: u32) {
         self.max_retries = retries.max(1);
@@ -653,7 +704,11 @@ impl AdvancedDownloader {
     }
 
     fn client_options(&self) -> ClientOptions {
-        ClientOptions::with_timeout_secs(self.timeout_secs).with_http_version(self.http_version)
+        ClientOptions {
+            wide_h2_windows: self.hyper,
+            ..ClientOptions::with_timeout_secs(self.timeout_secs)
+                .with_http_version(self.http_version)
+        }
     }
 
     fn send_status(&self, msg: &str) {
@@ -799,8 +854,7 @@ impl AdvancedDownloader {
 
         let remaining = total_size - state.done_bytes();
         let workers = self
-            .optimizer
-            .max_connections()
+            .connections()
             .min(remaining.div_ceil(MIN_SPLIT).max(1) as usize)
             .max(1);
         let sources = self.build_sources(client, remote, workers)?;
@@ -1056,10 +1110,11 @@ impl AdvancedDownloader {
     }
 
     fn calculate_chunks(&self, total_size: u64) -> Vec<(u64, u64)> {
-        let parallelism = self.optimizer.max_connections().max(1) as u64;
+        let parallelism = self.connections() as u64;
         // Keep workers fed without overwhelming servers.
         let target_chunks = parallelism.saturating_mul(2).max(2);
-        let chunk_size = (total_size / target_chunks).clamp(MIN_CHUNK_SIZE, MAX_CHUNK_SIZE);
+        let chunk_size =
+            (total_size / target_chunks).clamp(self.tuning().min_chunk, MAX_CHUNK_SIZE);
 
         let mut chunks = Vec::new();
         let mut start = 0;
@@ -1107,9 +1162,11 @@ impl AdvancedDownloader {
                         .collect(),
                 ),
                 steals: AtomicU64::new(0),
+                tuning: self.tuning(),
             },
             sources,
             source_lock: Mutex::new(()),
+            workers: Mutex::new(workers),
             downloaded: AtomicU64::new(initial),
             throttle: self
                 .optimizer
@@ -1205,6 +1262,7 @@ enum Next {
 struct Scheduler {
     slots: Mutex<Vec<Arc<Slot>>>,
     steals: AtomicU64,
+    tuning: &'static Tuning,
 }
 
 impl Scheduler {
@@ -1229,7 +1287,7 @@ impl Scheduler {
             }
             let (at, done_then) = *guard::lock(&s.claim);
             let elapsed = now.duration_since(at);
-            if elapsed < STEAL_GRACE {
+            if elapsed < self.tuning.steal_grace {
                 continue;
             }
             let progressed = s.done.load(Ordering::Acquire).saturating_sub(done_then);
@@ -1238,7 +1296,9 @@ impl Scheduler {
             } else {
                 remaining as f64 * elapsed.as_secs_f64() / progressed as f64
             };
-            if eta >= STEAL_MIN_ETA.as_secs_f64() && victim.is_none_or(|(best, _)| eta > best) {
+            if eta >= self.tuning.steal_min_eta.as_secs_f64()
+                && victim.is_none_or(|(best, _)| eta > best)
+            {
                 victim = Some((eta, s));
             }
         }
@@ -1290,6 +1350,8 @@ struct Engine {
     sched: Scheduler,
     sources: Vec<Source>,
     source_lock: Mutex<()>,
+    /// Workers that have not stopped early
+    workers: Mutex<usize>,
     downloaded: AtomicU64,
     throttle: Option<Mutex<TokenBucket>>,
     /// Set on cancellation or when a worker failed: everyone stops
@@ -1436,6 +1498,18 @@ impl Engine {
         true
     }
 
+    /// Whether a failing worker of a hyper download may stop because more
+    /// than `keep` are left.
+    /// With mirrors it stays: its share moves to another one instead.
+    fn retire(&self, keep: usize) -> bool {
+        self.dl.hyper && self.sources.len() == 1 && {
+            let mut left = guard::lock(&self.workers);
+            let more = *left > keep;
+            *left -= usize::from(more);
+            more
+        }
+    }
+
     async fn worker(self: Arc<Self>, id: usize) -> Result<(), BoxError> {
         let mut rx = self.stop.subscribe();
         loop {
@@ -1451,7 +1525,9 @@ impl Engine {
                     let r = self.fetch_slot(id, &slot, &mut rx).await;
                     slot.active.store(false, Ordering::Release);
                     self.released.notify_waiters();
-                    r?;
+                    if !r? {
+                        return Ok(());
+                    }
                 }
                 Next::Wait => {
                     // Re-check periodically: in-flight ranges become stealable.
@@ -1466,17 +1542,20 @@ impl Engine {
     }
 
     /// Download one range, resuming from the last written byte on every retry
-    /// and moving to another mirror when its source fails.
+    /// and moving to another mirror when its source fails. `false` if the
+    /// worker must stop and leave the rest of the range to the others.
     async fn fetch_slot(
         &self,
         id: usize,
         slot: &Slot,
         rx: &mut watch::Receiver<bool>,
-    ) -> Result<(), BoxError> {
+    ) -> Result<bool, BoxError> {
         let mut failures = 0u32;
+        // What all workers had received when this one started to fail.
+        let mut received = 0u64;
         loop {
             if slot.remaining() == 0 {
-                return Ok(());
+                return Ok(true);
             }
             if self.stopped() {
                 return Err(Box::new(KgetError::Cancelled));
@@ -1508,6 +1587,14 @@ impl Engine {
                 }
                 Err(ChunkError::Transient(msg)) => {
                     failures += 1;
+                    let now = self.downloaded.load(Ordering::Relaxed);
+                    if failures == 1 {
+                        received = now;
+                    }
+                    let others_advance = now > received;
+                    if failures >= 2 && others_advance && self.retire(KEEP_TRYING_WORKERS) {
+                        return Ok(false);
+                    }
                     if failures >= self.dl.max_retries {
                         let err = format!(
                             "Chunk {}-{} failed after {failures} attempts: {msg}",
@@ -1517,6 +1604,9 @@ impl Engine {
                         if self.drop_source(src, &err) {
                             failures = 0;
                             continue;
+                        }
+                        if others_advance && self.retire(1) {
+                            return Ok(false);
                         }
                         return Err(err.into());
                     }
@@ -1780,6 +1870,7 @@ mod tests {
         let sched = Scheduler {
             slots: Mutex::new(vec![Slot::new(0, 10, 10), Slot::new(10, 20, 3)]),
             steals: AtomicU64::new(0),
+            tuning: &TURBO,
         };
         match sched.next() {
             Next::Work(s) => assert_eq!(s.pos(), 13),
@@ -1794,10 +1885,11 @@ mod tests {
         let big = 8 * MIN_SPLIT;
         let slot = Slot::new(0, big, 0);
         slot.claim();
-        *slot.claim.lock().unwrap() = (Instant::now() - STEAL_GRACE * 2, 0);
+        *slot.claim.lock().unwrap() = (Instant::now() - TURBO.steal_grace * 2, 0);
         let sched = Scheduler {
             slots: Mutex::new(vec![slot.clone()]),
             steals: AtomicU64::new(0),
+            tuning: &TURBO,
         };
         let Next::Work(stolen) = sched.next() else {
             panic!("expected a split");

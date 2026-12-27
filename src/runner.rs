@@ -72,6 +72,9 @@ pub struct DownloadJob {
     pub protocol: Option<Protocol>,
     /// Parallel, resumable HTTP download (turbo mode)
     pub advanced: bool,
+    /// With `advanced`: hyper mode, more connections kept busy to the end
+    /// ([`AdvancedDownloader::set_hyper`])
+    pub hyper: bool,
     /// Compute and report the SHA-256 of ISO files (single-stream HTTP)
     pub verify_iso: bool,
     /// Expected SHA-256 hash
@@ -151,6 +154,7 @@ impl DownloadJob {
             output: None,
             protocol: None,
             advanced: false,
+            hyper: false,
             verify_iso: false,
             sha256: None,
             checksum: None,
@@ -1222,6 +1226,9 @@ fn dispatch(
             downloader.set_cancel_token(ctx.cancel.clone());
             downloader.set_retries(job.retries);
             downloader.set_timeout_secs(job.timeout)?;
+            if job.hyper {
+                downloader.set_hyper(true)?;
+            }
             if let Some(v) = job.http_version.or(config.optimization.http_version) {
                 downloader.set_http_version(v.ensure_available()?)?;
             }

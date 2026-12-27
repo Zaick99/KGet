@@ -334,6 +334,8 @@ pub struct StartOptions {
     /// HTTP download (see [`WorkerToGuiMessage::LoginRequired`]). Ignored
     /// by other protocols.
     pub login: Option<Login>,
+    /// Hyper mode, for a download started with `is_advanced`
+    pub hyper: bool,
 }
 
 /// A user name and password for one download, typed in a frontend.
@@ -428,6 +430,7 @@ impl StartOptions {
             tags: job.tags.clone(),
             torrent: job.torrent.clone(),
             login: None,
+            hyper: job.hyper,
         }
     }
 }
@@ -680,6 +683,7 @@ impl Worker {
                     text: format!("Initializing: {}", crate::queue::redact_url(&url)),
                 });
                 let mut job = gui_job(&url, &output_path, is_advanced, verify_iso, expected_sha256);
+                job.hyper = is_advanced && options.hyper;
                 options.apply(&mut job);
                 let submitted = identity(&job);
                 match self.source.submit_at(job, scheduled_at) {

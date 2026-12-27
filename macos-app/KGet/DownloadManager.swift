@@ -213,6 +213,7 @@ private struct DownloadConfiguration {
     let url: String
     let outputPath: String
     let advanced: Bool
+    let hyper: Bool
     let verifyISO: Bool
     let verifyISOIntegrity: Bool
     let expectedSHA256: String?
@@ -275,7 +276,7 @@ class DownloadManager: ObservableObject {
     // MARK: - Public API
     
     @discardableResult
-    func startDownload(url: String, outputPath: String? = nil, advanced: Bool? = nil, verifyISO: Bool = false, expectedSHA256: String? = nil) -> Bool {
+    func startDownload(url: String, outputPath: String? = nil, advanced: Bool? = nil, hyper: Bool = false, verifyISO: Bool = false, expectedSHA256: String? = nil) -> Bool {
         let normalizedURL = DownloadValidator.normalize(url)
         if let validationError = DownloadValidator.validate(normalizedURL) {
             lastStartError = validationError
@@ -304,6 +305,7 @@ class DownloadManager: ObservableObject {
             url: normalizedURL,
             outputPath: outputPath ?? defaultDownloadPath.path,
             advanced: advanced ?? useAdvancedByDefault,
+            hyper: hyper,
             verifyISO: verifyISO,
             verifyISOIntegrity: verifyISOIntegrity,
             expectedSHA256: expectedSHA256?.isEmpty == false ? expectedSHA256 : nil
@@ -694,7 +696,8 @@ class DownloadManager: ObservableObject {
             verifyIntegrity: config.shouldVerify,
             expectedSHA256: config.expectedSHA256,
             isAdvanced: config.effectiveAdvanced,
-            activeConnections: config.advanced ? 4 : 1
+            isHyper: config.effectiveAdvanced && config.hyper,
+            activeConnections: !config.advanced ? 1 : (config.hyper ? 16 : 4)
         )
     }
     
@@ -815,7 +818,7 @@ class DownloadManager: ObservableObject {
             args.append(contentsOf: ["-O", download.fullFilePath])
         }
         if advanced && !isWebDAVURL(download.url) && !download.isTorrent {
-            args.append("-a")
+            args.append(download.isHyper ? "--hyper" : "-a")
         }
 
         // Always pass the limit (0 = unlimited) so a value saved by older
@@ -1171,6 +1174,7 @@ struct Download: Identifiable {
     var expectedSHA256: String?
     var sha256Checksum: String?
     var isAdvanced: Bool
+    var isHyper: Bool
     var activeConnections: Int
     var verificationProgress: Double
     var torrentFiles: [TorrentFile]
@@ -1185,7 +1189,7 @@ struct Download: Identifiable {
          progress: Double, speed: String, eta: String, totalSize: String = "", downloadedSize: String = "",
          expectedBytes: Int64 = 0, error: String? = nil, isISO: Bool = false, isTorrent: Bool = false,
          verifyIntegrity: Bool = false, expectedSHA256: String? = nil, sha256Checksum: String? = nil, isAdvanced: Bool = false,
-         activeConnections: Int = 1, verificationProgress: Double = 0, torrentFiles: [TorrentFile] = [],
+         isHyper: Bool = false, activeConnections: Int = 1, verificationProgress: Double = 0, torrentFiles: [TorrentFile] = [],
          isExpanded: Bool = false) {
         self.id = id
         self.url = url
@@ -1205,6 +1209,7 @@ struct Download: Identifiable {
         self.expectedSHA256 = expectedSHA256
         self.sha256Checksum = sha256Checksum
         self.isAdvanced = isAdvanced
+        self.isHyper = isHyper
         self.activeConnections = activeConnections
         self.verificationProgress = verificationProgress
         self.torrentFiles = torrentFiles

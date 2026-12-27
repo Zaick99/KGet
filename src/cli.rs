@@ -545,6 +545,44 @@ pub fn self_update(config: &Config, jsonl: bool, check_only: bool) -> i32 {
     self_update_with(config, jsonl, check_only, false)
 }
 
+/// `kget update --reopen`, which the macOS app starts: see
+/// [`crate::self_update::execute_and_reopen`]. Prints JSON Lines.
+pub fn update_and_reopen(config: &Config) -> i32 {
+    use crate::events::JsonEvent;
+    use crate::self_update as su;
+    let run = || -> Result<su::Outcome, su::UpdateFailed> {
+        let failed = |e: String| su::UpdateFailed(e);
+        let probe = su::Probe::current().map_err(|e| failed(e.to_string()))?;
+        let release =
+            crate::update::latest_release(&config.proxy).map_err(|e| failed(e.to_string()))?;
+        if !release.info.newer {
+            return Err(failed(release.info.line()));
+        }
+        let steps = su::plan(
+            &su::detect(&probe, su::package_owner),
+            &release.info.latest,
+            std::env::consts::OS,
+            std::env::consts::ARCH,
+            cfg!(target_env = "musl"),
+        );
+        su::execute_and_reopen(&steps, &release, &config.proxy, &|message| {
+            JsonEvent::Status { message }.emit()
+        })
+    };
+    let (code, message) = match run() {
+        Ok(su::Outcome::Manual(m)) => ("update_manual", m),
+        Ok(_) => return 0,
+        Err(e) => ("update_failed", e.to_string()),
+    };
+    JsonEvent::Error {
+        code: code.into(),
+        message,
+        retryable: false,
+    }
+    .emit();
+    1
+}
+
 /// [`self_update`]; `yes` (`--yes`) replaces a standalone binary without
 /// asking. Without it, `jsonl` or a missing terminal leaves the binary as it
 /// is, with the error `confirmation_required`.

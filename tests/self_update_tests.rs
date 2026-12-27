@@ -31,10 +31,10 @@ async fn fake_release(server: &MockServer, sum: &str) {
     let asset = host_asset("99.0.0");
     let base = server.uri();
     Mock::given(method("GET"))
-        .and(path("/repos/davimf721/KGet/releases/latest"))
+        .and(path("/repos/Zaick99/KGet/releases/latest"))
         .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
             "tag_name": "v99.0.0",
-            "html_url": "https://github.com/davimf721/KGet/releases/tag/v99.0.0",
+            "html_url": "https://github.com/Zaick99/KGet/releases/tag/v99.0.0",
             "draft": false,
             "prerelease": false,
             "assets": [
@@ -79,7 +79,7 @@ fn update_with(server: &MockServer, exe: &Path, extra: &[&str], env: &[(&str, &P
         .env("KGET_KEYCHAIN", "off")
         .env(
             "KGET_UPDATE_URL",
-            format!("{}/repos/davimf721/KGet/releases/latest", server.uri()),
+            format!("{}/repos/Zaick99/KGet/releases/latest", server.uri()),
         )
         .env("KGET_UPDATE_EXE", exe)
         .env_remove("APPIMAGE")
@@ -214,7 +214,7 @@ async fn check_only_changes_nothing() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn package_managers_are_not_run_under_kget_test() {
+async fn package_managers_of_the_original_kget_are_not_run() {
     let server = MockServer::start().await;
     fake_release(&server, &sha256(NEW)).await;
     // Homebrew does not exist on Windows (and detection there compares the
@@ -234,7 +234,12 @@ async fn package_managers_are_not_run_under_kget_test() {
     let t = text(&out);
     assert!(!out.status.success(), "{t}");
     assert!(t.contains(&format!("Installed with: {manager}")), "{t}");
-    assert!(t.contains("KGET_TEST is set"), "{t}");
+    assert!(t.contains("not this fork"), "{t}");
+    assert!(
+        t.contains("https://github.com/Zaick99/KGet/releases/"),
+        "{t}"
+    );
+    assert_eq!(std::fs::read(&exe).unwrap(), b"old kget");
 }
 
 /// A kget started from the terminal of another AppImage (an editor)
@@ -259,4 +264,114 @@ async fn another_programs_appimage_is_left_alone() {
     assert!(t.contains("Installed with: a standalone binary"), "{t}");
     assert_eq!(std::fs::read(&editor).unwrap(), b"the editor");
     assert_eq!(std::fs::read(&exe).unwrap(), NEW);
+}
+
+/// The macOS app starts `kget update --reopen`, quits when told, and finds
+/// itself replaced. The "app" here is a script in a temporary folder.
+#[cfg(target_os = "macos")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_open_mac_app_is_replaced_after_it_quits() {
+    use std::io::{BufRead, BufReader};
+    use std::os::unix::fs::PermissionsExt;
+    if std::env::consts::ARCH != "aarch64" {
+        return; // the release has no Intel app
+    }
+    let make_app = |parent: &Path, script: &str| {
+        let bundle = parent.join("KGet.app");
+        let macos = bundle.join("Contents/MacOS");
+        std::fs::create_dir_all(&macos).unwrap();
+        std::fs::write(
+            bundle.join("Contents/Info.plist"),
+            "<plist><dict><key>CFBundleIdentifier</key>\n<string>com.davimf721.kget</string></dict></plist>",
+        )
+        .unwrap();
+        for name in ["KGet", "kget-bin"] {
+            let file = macos.join(name);
+            std::fs::write(&file, script).unwrap();
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        bundle
+    };
+    let dir = TempDir::new().unwrap();
+    let (new, apps) = (dir.path().join("new"), dir.path().join("apps"));
+    make_app(&new, "#!/bin/sh\necho new\n");
+    let dmg = dir.path().join("new.dmg");
+    let made = Command::new("hdiutil")
+        .args(["create", "-quiet", "-volname", "KGet", "-srcfolder"])
+        .arg(&new)
+        .arg(&dmg)
+        .status()
+        .unwrap();
+    assert!(made.success());
+    let old = make_app(&apps, "#!/bin/sh\nwhile :; do sleep 0.1; done\n");
+
+    let dmg = std::fs::read(dmg).unwrap();
+    let asset = "KGet-99.0.0-macOS-Native.dmg";
+    let server = MockServer::start().await;
+    let base = server.uri();
+    let sums = "SHA256SUMS-99.0.0.txt";
+    for (at, body) in [
+        (
+            "/latest".to_string(),
+            serde_json::json!({
+                "tag_name": "v99.0.0",
+                "html_url": "https://github.com/Zaick99/KGet/releases/tag/v99.0.0",
+                "assets": [
+                    {"name": asset, "browser_download_url": format!("{base}/dl/{asset}")},
+                    {"name": sums, "browser_download_url": format!("{base}/dl/{sums}")},
+                ],
+            })
+            .to_string()
+            .into_bytes(),
+        ),
+        (
+            format!("/dl/{sums}"),
+            format!("{}  {asset}\n", sha256(&dmg)).into_bytes(),
+        ),
+        (format!("/dl/{asset}"), dmg),
+    ] {
+        Mock::given(method("GET"))
+            .and(path(at))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(body))
+            .mount(&server)
+            .await;
+    }
+
+    let mut app = Command::new(old.join("Contents/MacOS/KGet"))
+        .spawn()
+        .unwrap();
+    let config = TempDir::new().unwrap();
+    let mut kget = Command::new(BIN)
+        .args(["update", "--reopen"])
+        .env("KGET_TEST", "1")
+        .env("KGET_OPEN_COMMAND", "none")
+        .env("KGET_CONFIG_DIR", config.path())
+        .env("KGET_KEYCHAIN", "off")
+        .env("KGET_UPDATE_URL", format!("{base}/latest"))
+        .env("KGET_UPDATE_EXE", old.join("Contents/MacOS/kget-bin"))
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut said = Vec::new();
+    for line in BufReader::new(kget.stdout.take().unwrap()).lines() {
+        said.push(line.unwrap());
+        if said.last().unwrap().contains(kget::self_update::QUIT_NOW) {
+            break;
+        }
+    }
+    let script =
+        |name: &str| std::fs::read_to_string(old.join("Contents/MacOS").join(name)).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(600));
+    assert!(
+        script("KGet").contains("while"),
+        "replaced while open: {said:?}"
+    );
+    assert!(kget.try_wait().unwrap().is_none(), "did not wait: {said:?}");
+    app.kill().unwrap();
+    app.wait().unwrap();
+    // Its output is read by nobody now, as when the app has quit.
+    assert!(kget.wait().unwrap().success(), "{said:?}");
+    assert!(script("KGet").contains("echo new"));
+    assert!(script("kget-bin").contains("echo new"));
 }

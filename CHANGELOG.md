@@ -13,10 +13,20 @@ Version of the [Zaick99/KGet](https://github.com/Zaick99/KGet) fork, based on KG
 replaces this fork's own 1.9.2 and 1.9.3, which had the torrent fixes below but were based on KGet 1.9.1.
 
 ### Added
+- **Hyper mode:** a violet button next to Turbo (`kget --hyper`) that uses at least 16 connections, splits the file into
+  smaller parts and keeps every connection busy until the end. On servers that limit each connection it was 3 to 4 times
+  as fast as Turbo in our tests; on servers that do not, it can be about the same. When a server refuses that many
+  connections, KGet goes on with those it accepts. Turbo works as before.
+- **Updates from this fork:** KGet now looks for new versions of this fork, not of the original. When there is one, an
+  **Update** button next to the version downloads it, checks its SHA-256 and installs it. `kget update` does the same.
+  With the `.deb` package, use `kget update` in a terminal: it needs your password. Homebrew, Scoop and the AUR have the
+  original KGet, so there KGet only says where to download this fork.
 - **Clear the download history:** the History screen of the desktop apps (macOS, Windows, Linux) has a button that
   removes every entry, after a confirmation. The downloaded files stay.
 
 ### Changed
+- **Turbo is a button:** it lights up in yellow when it is on, and a second click turns it off. Turbo and Hyper exclude
+  each other.
 - **Desktop app (Linux and Windows):** the button that resets the filters of the history is now called "Clear filters".
 
 ### Fixed

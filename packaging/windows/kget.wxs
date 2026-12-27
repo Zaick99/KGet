@@ -18,7 +18,10 @@
            UpgradeCode="8A06B35A-6871-4EB9-B4C6-5064A0321755"
            Scope="perMachine"
            Language="1033">
-    <MajorUpgrade DowngradeErrorMessage="A newer version of KGet is already installed." />
+    <!-- 1.9.4-zaick.1 and 1.9.4-zaick.2 are both 1.9.4 for Windows Installer:
+         the second must replace the first, not go next to it. -->
+    <MajorUpgrade AllowSameVersionUpgrades="yes"
+                  DowngradeErrorMessage="A newer version of KGet is already installed." />
     <MediaTemplate EmbedCab="yes" />
 
     <!-- Windows Installer saves the icon under its Id: keep the .ico extension

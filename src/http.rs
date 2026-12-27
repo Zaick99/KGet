@@ -166,6 +166,9 @@ pub struct ClientOptions {
     pub io_timeout: Option<Duration>,
     /// HTTP version policy (default: negotiate HTTP/2 via ALPN).
     pub http_version: HttpVersion,
+    /// Open the HTTP/2 receive windows wide from the first byte instead of
+    /// letting them grow (async clients only). Faster far from the server.
+    pub wide_h2_windows: bool,
 }
 
 impl Default for ClientOptions {
@@ -174,6 +177,7 @@ impl Default for ClientOptions {
             connect_timeout: Duration::from_secs(20),
             io_timeout: Some(Duration::from_secs(DEFAULT_TIMEOUT_SECS)),
             http_version: HttpVersion::Auto,
+            wide_h2_windows: false,
         }
     }
 }
@@ -433,6 +437,12 @@ pub(crate) fn build_async_download_client(
     async_client(proxy, opts, same_origin_redirects())
 }
 
+/// `wide_h2_windows`: how much a server may send on one HTTP/2 stream before
+/// we have read it.
+const H2_STREAM_WINDOW: u32 = 4 * 1024 * 1024;
+/// The same for all the streams of one HTTP/2 connection together.
+const H2_CONN_WINDOW: u32 = 16 * 1024 * 1024;
+
 fn async_client(
     proxy: &ProxyConfig,
     opts: &ClientOptions,
@@ -442,8 +452,13 @@ fn async_client(
         .user_agent(USER_AGENT)
         .referer(false)
         .redirect(redirects)
-        .connect_timeout(opts.connect_timeout)
-        .http2_adaptive_window(true);
+        .connect_timeout(opts.connect_timeout);
+    b = if opts.wide_h2_windows {
+        b.http2_initial_stream_window_size(H2_STREAM_WINDOW)
+            .http2_initial_connection_window_size(H2_CONN_WINDOW)
+    } else {
+        b.http2_adaptive_window(true)
+    };
     if let Some(t) = opts.io_timeout {
         b = b.read_timeout(t);
     }

@@ -126,7 +126,9 @@ swiftc \
     "$SWIFT_PROJECT_DIR/DownloadManager.swift" \
     "$SWIFT_PROJECT_DIR/ContentView.swift" \
     "$SWIFT_PROJECT_DIR/MenuBarView.swift" \
-    "$SWIFT_PROJECT_DIR/SettingsView.swift"
+    "$SWIFT_PROJECT_DIR/SettingsView.swift" \
+    "$SWIFT_PROJECT_DIR/LightButton.swift" \
+    "$SWIFT_PROJECT_DIR/AppUpdater.swift"
 
 if [ ! -f "$BUILD_DIR/KGet" ]; then
     print_error "Swift build failed!"

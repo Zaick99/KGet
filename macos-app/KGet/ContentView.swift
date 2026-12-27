@@ -89,13 +89,17 @@ extension View {
 struct ContentView: View {
     @EnvironmentObject var downloadManager: DownloadManager
     @State private var urlInput = ""
-    @State private var useAdvancedMode = false
+    @State private var engine = DownloadEngine.single
+    @ObservedObject private var updater = AppUpdater.shared
     @State private var selectedSidebar: SidebarItem? = .all
     @State private var showDeleteAlert = false
     @State private var showClearHistoryAlert = false
     @State private var downloadToDelete: Download?
     @State private var isDragTargeted = false
     @FocusState private var urlFieldFocused: Bool
+
+    /// Turbo, Hyper and Download
+    private static let barButtonHeight: CGFloat = 34
 
     private var currentFilter: SidebarItem { selectedSidebar ?? .all }
 
@@ -117,7 +121,7 @@ struct ContentView: View {
         }
         .navigationSplitViewStyle(.balanced)
         .frame(minWidth: 720, minHeight: 500)
-        .onAppear { useAdvancedMode = downloadManager.useAdvancedByDefault }
+        .onAppear { engine = downloadManager.useAdvancedByDefault ? .turbo : .single }
         .alert("Delete Download", isPresented: $showDeleteAlert, presenting: downloadToDelete) { dl in
             Button("Delete from List Only", role: .cancel) { downloadManager.deleteDownload(dl, deleteFile: false) }
             Button("Delete File Also", role: .destructive) { downloadManager.deleteDownload(dl, deleteFile: true) }
@@ -150,8 +154,43 @@ struct ContentView: View {
             .tag(item)
         }
         .listStyle(.sidebar)
+        .safeAreaInset(edge: .bottom, spacing: 0) { versionBar }
         .navigationSplitViewColumnWidth(min: 160, ideal: 190, max: 240)
         .navigationTitle("KGet")
+    }
+
+    /// The version, and the Update button when there is a newer one.
+    private var versionBar: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if let message = updater.message {
+                Text(message)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            HStack(spacing: 8) {
+                Text("v\(AppUpdater.currentVersion) (Forked)")
+                    .font(.caption)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                    .foregroundStyle(.secondary)
+                if updater.isUpdating {
+                    ProgressView().controlSize(.small)
+                } else if let version = updater.available {
+                    let busy = downloadManager.downloads.contains(where: \.isInFlight)
+                    LightButton(title: "Update", color: .accentColor, litText: .white,
+                                isOn: !busy, height: 20, width: 58) { updater.install() }
+                        .disabled(busy)
+                        .help(busy
+                              ? "KGet \(version) is available: wait for the downloads to finish"
+                              : "Update to KGet \(version): KGet closes and opens again")
+                }
+                Spacer(minLength: 0)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .onAppear { updater.startChecking() }
     }
 
     private func downloadCount(for item: SidebarItem) -> Int {
@@ -409,25 +448,20 @@ struct ContentView: View {
                 .padding(.vertical, 9)
                 .glassCard(cornerRadius: 22)
 
-                // Turbo glass pill toggle
-                HStack(spacing: 6) {
-                    Toggle("", isOn: $useAdvancedMode)
-                        .toggleStyle(.checkbox)
-                        .help("Parallel chunk downloading")
-                    Text("Turbo")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(useAdvancedMode ? Color.orange : Color.secondary)
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
-                .glassCard(cornerRadius: 12)
+                EngineButtons(engine: $engine, height: Self.barButtonHeight)
 
-                // Download button
+                // Download button, as tall as the two before it
                 Button(action: startDownload) {
                     Label("Download", systemImage: "arrow.down")
                         .fontWeight(.semibold)
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 14)
+                        .frame(height: Self.barButtonHeight)
+                        .background(Color.accentColor)
+                        .clipShape(RoundedRectangle(cornerRadius: Self.barButtonHeight * 0.27, style: .continuous))
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.plain)
+                .opacity(urlInput.isEmpty ? 0.5 : 1)
                 .disabled(urlInput.isEmpty)
             }
             .padding(.horizontal, 16)
@@ -580,7 +614,7 @@ struct ContentView: View {
 
     private func startDownload() {
         guard !urlInput.isEmpty else { return }
-        if downloadManager.startDownload(url: urlInput, advanced: useAdvancedMode) { urlInput = "" }
+        if downloadManager.startDownload(url: urlInput, advanced: engine.isAdvanced, hyper: engine == .hyper) { urlInput = "" }
     }
 
     private func pasteAndDownload() {
@@ -698,7 +732,9 @@ struct DownloadRowView: View {
                         Text(download.filename)
                             .font(.system(size: 13, weight: .semibold))
                             .lineLimit(1)
-                        if download.isAdvanced { TypeBadge(text: "Turbo",   color: .orange) }
+                        if download.isAdvanced {
+                            TypeBadge(text: download.isHyper ? "Hyper" : "Turbo", color: download.isHyper ? .hyperViolet : .orange)
+                        }
                         if download.isISO      { TypeBadge(text: "ISO",     color: .purple) }
                         if download.isTorrent  { TypeBadge(text: "Torrent", color: .green)  }
                     }

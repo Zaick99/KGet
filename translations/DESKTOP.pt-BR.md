@@ -110,7 +110,9 @@ A linha abaixo do campo define o download:
 
 - **Save to**: a pasta. Clique para escolher outra; o app se lembra dela (`gui.download_dir`). Sem ela, começa na
   pasta do daemon (`daemon.download_dir`), se estiver definida, senão na pasta Downloads do sistema.
-- **Turbo**: várias conexões ao mesmo tempo, com retomada (`kget -a`). Ligado por padrão.
+- **Turbo** (amarelo): várias conexões ao mesmo tempo, com retomada (`kget -a`). Ligado por padrão.
+- **Hyper** (violeta): pelo menos 16 conexões, ocupadas até o fim do arquivo (`kget --hyper`). Mais rápido em
+  servidores que limitam cada conexão. Ligar um desliga o outro; um clique no que está ligado o desliga.
 - **Verify** (ligado por padrão): confere o SHA-256 do arquivo no fim. Sem um checksum esperado, só arquivos ISO são
   calculados. Ligado, mostra um campo **SHA256** para o checksum esperado, e uma diferença faz o download falhar e
   apaga o arquivo, inclusive em FTP e SFTP.
@@ -123,7 +125,7 @@ A linha abaixo do campo define o download:
 
 <!-- SCREENSHOT: desktop-cards.png: cards in several states (downloading with the speed graph, completed with SHA256, failed with its error) -->
 
-Cada download é um card com o nome, o tipo (TORRENT, ISO, TURBO), o estado e o link. Um download em andamento
+Cada download é um card com o nome, o tipo (TORRENT, ISO, TURBO, HYPER), o estado e o link. Um download em andamento
 mostra a barra de progresso, a porcentagem, um pequeno gráfico de velocidade, a velocidade e o tempo restante. Os
 botões dependem do estado:
 

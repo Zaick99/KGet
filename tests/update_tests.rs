@@ -47,11 +47,11 @@ fn stderr(o: &Output) -> String {
 
 async fn fake_release(server: &MockServer, tag: &str) {
     Mock::given(method("GET"))
-        .and(path("/repos/davimf721/KGet/releases/latest"))
+        .and(path("/repos/Zaick99/KGet/releases/latest"))
         .and(header("accept", "application/vnd.github+json"))
         .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
             "tag_name": tag,
-            "html_url": format!("https://github.com/davimf721/KGet/releases/tag/{tag}"),
+            "html_url": format!("https://github.com/Zaick99/KGet/releases/tag/{tag}"),
             "draft": false,
             "prerelease": false,
         })))
@@ -60,7 +60,7 @@ async fn fake_release(server: &MockServer, tag: &str) {
 }
 
 fn latest_url(server: &MockServer) -> String {
-    format!("{}/repos/davimf721/KGet/releases/latest", server.uri())
+    format!("{}/repos/Zaick99/KGet/releases/latest", server.uri())
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -77,7 +77,7 @@ async fn a_newer_release_is_reported_in_text_and_jsonl() {
         "{text}"
     );
     assert!(
-        text.contains("https://github.com/davimf721/KGet/releases/tag/v99.0.0"),
+        text.contains("https://github.com/Zaick99/KGet/releases/tag/v99.0.0"),
         "{text}"
     );
 
@@ -168,7 +168,7 @@ async fn the_proxy_is_used() {
         .mount(&proxy)
         .await;
     let (out, _) = check(
-        Some("http://kget-update.invalid/repos/davimf721/KGet/releases/latest"),
+        Some("http://kget-update.invalid/repos/Zaick99/KGet/releases/latest"),
         &["--proxy", &proxy.uri()],
     );
     assert!(out.status.success(), "{}", stderr(&out));

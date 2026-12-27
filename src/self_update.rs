@@ -5,6 +5,8 @@
 //!    executable is (Homebrew's `Cellar`, Scoop's `apps`, `.cargo/bin`, an
 //!    AppImage, `KGet.app`, `Program Files`) and, on Linux, which package
 //!    owns it (`dpkg -S`, `pacman -Qo`).
+//!    Homebrew, Scoop, the AUR and winget have the original KGet, not this
+//!    fork: there the user is told where to get the fork instead.
 //! 2. [`plan`] turns that into [`Step`]s: run the package manager, or
 //!    download a release file and put it in place.
 //! 3. [`execute`] runs the steps. Every downloaded file is checked against
@@ -15,7 +17,7 @@
 //! returns [`Install::Unmanaged`] and nothing is replaced.
 //!
 //! On Windows a running executable cannot be replaced or removed, so the
-//! package managers (Scoop, winget, cargo) and the `.msi` are started in
+//! `cargo install` and the `.msi` are started in
 //! their own window and `kget update` exits right away; a standalone
 //! `kget.exe` is renamed to `kget.exe.old` (or `kget.exe.old.N` when that
 //! one is still in use, for example by the tray app; all are removed by the
@@ -42,11 +44,9 @@ use std::time::Duration;
 pub const EXE_ENV: &str = "KGET_UPDATE_EXE";
 /// The only place release files are downloaded from, unless `KGET_TEST`
 /// is set and `KGET_UPDATE_URL` points at a test server.
-pub const DOWNLOAD_PREFIX: &str = "https://github.com/davimf721/KGet/releases/download/";
-/// Homebrew formula of the tap.
-pub const BREW_FORMULA: &str = "davimf721/kget/kget";
-/// winget package identifier.
-pub const WINGET_ID: &str = "davimf721.KGet";
+pub const DOWNLOAD_PREFIX: &str = "https://github.com/Zaick99/KGet/releases/download/";
+/// The source `cargo install` builds the fork from.
+pub const GIT_URL: &str = "https://github.com/Zaick99/KGet";
 /// `CFBundleIdentifier` of the macOS app.
 pub const APP_BUNDLE_ID: &str = "com.davimf721.kget";
 
@@ -324,8 +324,8 @@ pub enum Step {
     /// Windows: start a program in its own window, then exit, so it can
     /// replace the running `kget.exe`
     RunAfterExit { program: String, args: Vec<String> },
-    /// winget when it knows the package, else download and start the .msi
-    WingetOrMsi { asset: String },
+    /// Download the .msi and start it
+    InstallMsi { asset: String },
     /// Download a release file and put it at `target` (an executable or
     /// an AppImage)
     Replace { asset: String, target: PathBuf },
@@ -344,10 +344,7 @@ impl fmt::Display for Step {
             Step::RunAfterExit { program, args } => {
                 write!(f, "start in a new window: {program} {}", args.join(" "))
             }
-            Step::WingetOrMsi { asset } => write!(
-                f,
-                "winget upgrade --id {WINGET_ID} -e, or download and run {asset}"
-            ),
+            Step::InstallMsi { asset } => write!(f, "download and run {asset}"),
             Step::Replace { asset, target } => {
                 write!(f, "download {asset} and replace {}", target.display())
             }
@@ -412,27 +409,17 @@ pub fn plan(
              {DOWNLOAD_PREFIX}v{version}/"
         ))
     };
+    // These sources have the original KGet, not this fork.
+    let other_kget = |name: &str| {
+        Step::Manual(format!(
+            "This copy came from {name}, which has the original KGet and not this fork. Remove \
+             it there and download the fork from {DOWNLOAD_PREFIX}v{version}/"
+        ))
+    };
     match install {
-        Install::Homebrew { prefix } => vec![Step::Run {
-            program: prefix.join("bin/brew").to_string_lossy().into_owned(),
-            args: vec!["upgrade".into(), BREW_FORMULA.into()],
-        }],
-        // A global install needs an administrator terminal.
-        Install::Scoop { global: true } => vec![Step::Manual(
-            "KGet was installed with Scoop for all users: run scoop update -g kget in a \
-             terminal opened as administrator"
-                .into(),
-        )],
-        Install::Scoop { global: false } => vec![Step::RunAfterExit {
-            program: "powershell".into(),
-            args: vec![
-                "-NoProfile".into(),
-                "-Command".into(),
-                "Start-Sleep -Seconds 2; scoop update kget; Read-Host 'Done. Press Enter to close'"
-                    .into(),
-            ],
-        }],
-        Install::Msi => vec![Step::WingetOrMsi {
+        Install::Homebrew { .. } => vec![other_kget("Homebrew")],
+        Install::Scoop { .. } => vec![other_kget("Scoop")],
+        Install::Msi => vec![Step::InstallMsi {
             asset: format!("KGet-{version}-windows-x64.msi"),
         }],
         Install::Cargo { bin_dir } => {
@@ -442,6 +429,10 @@ pub fn plan(
                 .into_owned();
             let args = vec![
                 "install".into(),
+                "--git".into(),
+                GIT_URL.into(),
+                "--tag".into(),
+                format!("v{version}"),
                 "Kget".into(),
                 "--locked".into(),
                 "--force".into(),
@@ -462,11 +453,7 @@ pub fn plan(
             asset: format!("kget_{version}_amd64.deb"),
         }],
         Install::Deb => vec![manual_download()],
-        Install::Pacman => vec![Step::Manual(
-            "KGet was installed with pacman (the AUR): update it with your AUR helper, \
-             for example: yay -Syu kget"
-                .into(),
-        )],
+        Install::Pacman => vec![other_kget("the AUR")],
         Install::AppImage { path } if arch == "x86_64" => vec![Step::Replace {
             asset: format!("KGet-{version}-x86_64.AppImage"),
             target: path.clone(),
@@ -479,23 +466,37 @@ pub fn plan(
         }],
         Install::MacApp { .. } => vec![manual_download()],
         Install::Standalone { exe } => {
-            let Some(asset) = binary_asset(version, os, arch, static_build) else {
+            let Some(cli_asset) = binary_asset(version, os, arch, static_build) else {
                 return vec![manual_download()];
             };
+            let is_gui = exe
+                .file_stem()
+                .is_some_and(|n| n.eq_ignore_ascii_case("kget-gui"));
+            // A kget and a kget-gui next to each other come from the same
+            // release, whichever of the two runs this. The app goes first: on
+            // Windows it is the one an open tray app can hold, and a failure
+            // there must not leave a new kget with an old GUI.
+            let (gui, cli) = if is_gui {
+                let cli = exe.with_file_name(if windows { "kget.exe" } else { "kget" });
+                (exe.clone(), cli)
+            } else {
+                let gui = exe.with_file_name(if windows { "kget-gui.exe" } else { "kget-gui" });
+                (gui, exe.clone())
+            };
             let mut steps = Vec::new();
-            // A kget-gui next to kget comes from the same release. It goes
-            // first: on Windows it is the one an open tray app can hold, and
-            // a failure there must not leave a new kget with an old GUI.
-            let gui = exe.with_file_name(if windows { "kget-gui.exe" } else { "kget-gui" });
-            if gui.is_file()
-                && let Some(asset) = gui_asset(version, os, arch)
-            {
-                steps.push(Step::Replace { asset, target: gui });
+            match gui_asset(version, os, arch) {
+                Some(asset) if is_gui || gui.is_file() => {
+                    steps.push(Step::Replace { asset, target: gui });
+                }
+                None if is_gui => return vec![manual_download()],
+                _ => {}
             }
-            steps.push(Step::Replace {
-                asset,
-                target: exe.clone(),
-            });
+            if !is_gui || cli.is_file() {
+                steps.push(Step::Replace {
+                    asset: cli_asset,
+                    target: cli,
+                });
+            }
             steps
         }
         Install::Unmanaged { reason, .. } => vec![Step::Manual(reason.clone())],
@@ -533,6 +534,113 @@ pub enum Outcome {
     Manual(String),
 }
 
+/// Update the running desktop app, asked for by a click in its window: like
+/// `kget update --yes`, but nothing here may need a terminal.
+pub fn update_app(proxy: &ProxyConfig, status: &dyn Fn(String)) -> Result<Outcome, UpdateFailed> {
+    let probe = Probe::current()
+        .map_err(|e| UpdateFailed(format!("cannot find the kget executable: {e}")))?;
+    cleanup_old(&probe.exe);
+    let release = crate::update::latest_release(proxy).map_err(|e| UpdateFailed(e.to_string()))?;
+    if !release.info.newer {
+        return fail(release.info.line());
+    }
+    let install = detect(&probe, package_owner);
+    if install == Install::Deb && !is_root() {
+        return Ok(Outcome::Manual(
+            "KGet was installed as a .deb package: run kget update in a terminal".into(),
+        ));
+    }
+    let steps = plan(
+        &install,
+        &release.info.latest,
+        std::env::consts::OS,
+        std::env::consts::ARCH,
+        cfg!(target_env = "musl"),
+    );
+    execute(&steps, &release, proxy, true, status)
+}
+
+/// What [`execute_and_reopen`] says when the new app is downloaded and
+/// checked, and only waits for the old one to quit. The macOS app quits when
+/// it reads this line.
+pub const QUIT_NOW: &str = "Quit KGet to finish the update";
+
+/// [`execute`] for the macOS app, which starts `kget update --reopen` itself:
+/// it stays open during the download, quits at [`QUIT_NOW`], and is opened
+/// again once replaced. After that nobody reads the output, so a failure
+/// shows an alert.
+pub fn execute_and_reopen(
+    steps: &[Step],
+    release: &LatestRelease,
+    proxy: &ProxyConfig,
+    status: &dyn Fn(String),
+) -> Result<Outcome, UpdateFailed> {
+    let [Step::ReplaceApp { bundle, .. }] = steps else {
+        return fail("only the macOS app can be updated this way");
+    };
+    let quit = std::cell::Cell::new(false);
+    let result = execute_steps(steps, release, proxy, true, status, Some(&quit));
+    if quit.get() {
+        if let Err(e) = &result {
+            show_alert("KGet was not updated", &e.to_string());
+        }
+        use crate::system_open::{Action, open};
+        open(Action::Open, bundle.as_os_str())
+            .map_err(|e| UpdateFailed(format!("cannot open {}: {e}", bundle.display())))?;
+    }
+    result
+}
+
+/// Outlive the app that started this process: a session of its own, and no
+/// output to a pipe that closes with it.
+fn leave_the_app() {
+    #[cfg(unix)]
+    // SAFETY: plain system calls; `null` is checked before it is used, and
+    // the standard streams stay open descriptors.
+    unsafe {
+        libc::setsid();
+        let null = libc::open(c"/dev/null".as_ptr(), libc::O_RDWR);
+        if null >= 0 {
+            libc::dup2(null, 1);
+            libc::dup2(null, 2);
+            if null > 2 {
+                libc::close(null);
+            }
+        }
+    }
+}
+
+/// Wait until the app at `bundle` has quit.
+fn wait_for_quit(bundle: &Path) -> Result<(), UpdateFailed> {
+    for _ in 0..300 {
+        if !app_is_running(bundle) {
+            return Ok(());
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    fail("KGet is still open: quit it and try again")
+}
+
+/// A macOS alert, closed by itself after a while. The texts are arguments,
+/// never part of the script.
+fn show_alert(title: &str, text: &str) {
+    if std::env::var_os(crate::system_open::TEST_ENV).is_some() {
+        return;
+    }
+    let _ = Command::new("osascript")
+        .args([
+            "-e",
+            "on run argv",
+            "-e",
+            "display alert (item 1 of argv) message (item 2 of argv) giving up after 60",
+            "-e",
+            "end run",
+        ])
+        .args([title, text])
+        .stdin(Stdio::null())
+        .status();
+}
+
 /// Runs the steps of [`plan`]. `status` gets one line per thing done;
 /// `jsonl` keeps the output of the programs run off stdout.
 pub fn execute(
@@ -541,6 +649,19 @@ pub fn execute(
     proxy: &ProxyConfig,
     jsonl: bool,
     status: &dyn Fn(String),
+) -> Result<Outcome, UpdateFailed> {
+    execute_steps(steps, release, proxy, jsonl, status, None)
+}
+
+/// `quit`: wait for the open app instead of refusing, and set it once the
+/// app was told to quit.
+fn execute_steps(
+    steps: &[Step],
+    release: &LatestRelease,
+    proxy: &ProxyConfig,
+    jsonl: bool,
+    status: &dyn Fn(String),
+    quit: Option<&std::cell::Cell<bool>>,
 ) -> Result<Outcome, UpdateFailed> {
     let test = cfg!(test) || std::env::var_os(crate::system_open::TEST_ENV).is_some();
     // Another download server only for tests: outside them the checksum
@@ -621,41 +742,23 @@ pub fn execute(
                 start_detached(program, args)?;
                 outcome = Outcome::Started;
             }
-            Step::WingetOrMsi { asset } => {
+            Step::InstallMsi { asset } => {
                 refuse_in_test(test, step)?;
-                let mut via_winget = false;
-                if winget_has_package() {
-                    let args: Vec<String> = ["upgrade", "--id", WINGET_ID, "-e"]
-                        .map(String::from)
-                        .to_vec();
-                    status(format!(
-                        "Starting in a new window: winget {}",
-                        args.join(" ")
-                    ));
-                    // If winget cannot be started after all, the .msi
-                    // updates the same installation.
-                    match start_detached("winget", &args) {
-                        Ok(()) => via_winget = true,
-                        Err(e) => status(format!("{e}; using the installer instead")),
-                    }
-                }
-                if !via_winget {
-                    let dir = std::env::temp_dir();
-                    let file = fetch(asset, &dir)?;
-                    let msi = dir.join(asset);
-                    file.persist(&msi)
-                        .map_err(|e| UpdateFailed(format!("cannot save {asset}: {e}")))?;
-                    let args = vec![
-                        "/i".to_string(),
-                        msi.to_string_lossy().into_owned(),
-                        "/passive".to_string(),
-                    ];
-                    status(format!(
-                        "Starting the installer: msiexec {}",
-                        args.join(" ")
-                    ));
-                    start_detached("msiexec", &args)?;
-                }
+                let dir = std::env::temp_dir();
+                let file = fetch(asset, &dir)?;
+                let msi = dir.join(asset);
+                file.persist(&msi)
+                    .map_err(|e| UpdateFailed(format!("cannot save {asset}: {e}")))?;
+                let args = vec![
+                    "/i".to_string(),
+                    msi.to_string_lossy().into_owned(),
+                    "/passive".to_string(),
+                ];
+                status(format!(
+                    "Starting the installer: msiexec {}",
+                    args.join(" ")
+                ));
+                start_detached("msiexec", &args)?;
                 outcome = Outcome::Started;
             }
             Step::Replace { target, .. } => {
@@ -707,8 +810,12 @@ pub fn execute(
                         bundle.display()
                     )));
                 }
-                refuse_in_test(test, step)?;
-                if app_is_running(bundle) {
+                // Tests replace only the app whose kget KGET_UPDATE_EXE names.
+                let own = bundle.join("Contents/MacOS/kget-bin");
+                if !test_may_replace(&own, std::env::var_os(EXE_ENV).as_deref()) {
+                    refuse_in_test(test, step)?;
+                }
+                if quit.is_none() && app_is_running(bundle) {
                     return fail(
                         "The KGet app is open: quit it (KGet menu, Quit) and run kget update again",
                     );
@@ -718,7 +825,23 @@ pub fn execute(
                     .ok_or_else(|| UpdateFailed(format!("{} has no folder", bundle.display())))?;
                 let work = tempfile::tempdir()
                     .map_err(|e| UpdateFailed(format!("cannot create a temporary folder: {e}")))?;
+                // Known before the download and before the app quits: a KGet
+                // opened from the DMG or from Downloads runs from a read-only
+                // copy.
+                tempfile::tempfile_in(parent).map_err(|e| {
+                    UpdateFailed(format!(
+                        "cannot write to {}: {e}. Move KGet to the Applications folder and open \
+                         it from there",
+                        parent.display()
+                    ))
+                })?;
                 let dmg = fetch(asset, work.path())?;
+                if let Some(quit) = quit {
+                    status(QUIT_NOW.into());
+                    leave_the_app();
+                    quit.set(true);
+                    wait_for_quit(bundle)?;
+                }
                 status(format!("Replacing {}", bundle.display()));
                 replace_app(dmg.path(), work.path(), bundle, parent)?;
             }
@@ -1035,7 +1158,12 @@ fn app_is_running(bundle: &Path) -> bool {
     let exe = bundle.join("Contents/MacOS/KGet");
     // pgrep takes a regular expression: a folder such as `Apps (old)`
     // must match itself.
-    Command::new("pgrep")
+    let mut pgrep = Command::new("pgrep");
+    // macOS leaves out the ancestors of pgrep, and the app is one when it
+    // started this process.
+    #[cfg(target_os = "macos")]
+    pgrep.arg("-a");
+    pgrep
         .arg("-f")
         .arg(ere_escape(&exe.to_string_lossy()))
         .stdin(Stdio::null())
@@ -1055,16 +1183,6 @@ fn ere_escape(text: &str) -> String {
         out.push(c);
     }
     out
-}
-
-fn winget_has_package() -> bool {
-    Command::new("winget")
-        .args(["list", "--id", WINGET_ID, "-e", "--disable-interactivity"])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .is_ok_and(|s| s.success())
 }
 
 #[cfg(unix)]
@@ -1551,49 +1669,24 @@ mod tests {
 
     #[test]
     fn plans() {
-        let brew = plan(
-            &Install::Homebrew {
+        // These have the original KGet: running them would replace the fork.
+        for other in [
+            Install::Homebrew {
                 prefix: "/opt/homebrew".into(),
             },
-            "1.9.1",
-            "macos",
-            "aarch64",
-            false,
-        );
-        assert_eq!(
-            brew,
-            vec![Step::Run {
-                // Path::join uses the platform's separator.
-                program: Path::new("/opt/homebrew")
-                    .join("bin/brew")
-                    .to_string_lossy()
-                    .into_owned(),
-                args: vec!["upgrade".into(), BREW_FORMULA.into()],
-            }]
-        );
-        assert!(matches!(
-            plan(
-                &Install::Scoop { global: false },
-                "1.9.1",
-                "windows",
-                "x86_64",
-                false
-            )[..],
-            [Step::RunAfterExit { .. }]
-        ));
-        assert!(matches!(
-            plan(
-                &Install::Scoop { global: true },
-                "1.9.1",
-                "windows",
-                "x86_64",
-                false
-            )[..],
-            [Step::Manual(_)]
-        ));
+            Install::Scoop { global: false },
+            Install::Scoop { global: true },
+            Install::Pacman,
+        ] {
+            let steps = plan(&other, "1.9.1", "linux", "x86_64", false);
+            let [Step::Manual(m)] = &steps[..] else {
+                panic!("{steps:?}");
+            };
+            assert!(m.contains(&format!("{DOWNLOAD_PREFIX}v1.9.1/")), "{m}");
+        }
         assert_eq!(
             plan(&Install::Msi, "1.9.1", "windows", "x86_64", false),
-            vec![Step::WingetOrMsi {
+            vec![Step::InstallMsi {
                 asset: "KGet-1.9.1-windows-x64.msi".into()
             }]
         );
@@ -1605,10 +1698,6 @@ mod tests {
         );
         assert!(matches!(
             plan(&Install::Deb, "1.9.1", "linux", "aarch64", false)[..],
-            [Step::Manual(_)]
-        ));
-        assert!(matches!(
-            plan(&Install::Pacman, "1.9.1", "linux", "x86_64", false)[..],
             [Step::Manual(_)]
         ));
         assert_eq!(
@@ -1638,18 +1727,22 @@ mod tests {
             )[..],
             [Step::Manual(_)]
         ));
-        assert!(matches!(
-            plan(
-                &Install::Cargo {
-                    bin_dir: "C:/Users/a/.cargo/bin".into()
-                },
-                "1.9.1",
-                "windows",
-                "x86_64",
-                false
-            )[..],
-            [Step::RunAfterExit { .. }]
-        ));
+        let cargo = plan(
+            &Install::Cargo {
+                bin_dir: "C:/Users/a/.cargo/bin".into(),
+            },
+            "1.9.4-zaick.2",
+            "windows",
+            "x86_64",
+            false,
+        );
+        let [Step::RunAfterExit { args, .. }] = &cargo[..] else {
+            panic!("{cargo:?}");
+        };
+        assert_eq!(
+            args[..5],
+            ["install", "--git", GIT_URL, "--tag", "v1.9.4-zaick.2"]
+        );
     }
 
     #[test]
@@ -1673,6 +1766,11 @@ mod tests {
             "x86_64",
             false,
         );
+        // The same when the app runs the update, not kget.
+        let app = Install::Standalone {
+            exe: dir.path().join("kget-gui"),
+        };
+        assert_eq!(plan(&app, "1.9.1", "linux", "x86_64", false), both);
         // The GUI goes first.
         assert_eq!(
             both[0],
@@ -1682,6 +1780,9 @@ mod tests {
             }
         );
         assert!(matches!(&both[1], Step::Replace { asset, .. } if asset == "kget-1.9.1-linux-x64"));
+        // An app without kget next to it is never replaced by kget.
+        std::fs::remove_file(dir.path().join("kget")).unwrap();
+        assert_eq!(plan(&app, "1.9.1", "linux", "x86_64", false), both[..1]);
     }
 
     #[test]

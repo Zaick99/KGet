@@ -110,7 +110,9 @@ La fila bajo el campo define la descarga:
 
 - **Save to**: la carpeta. Haz clic para elegir otra; la app la recuerda (`gui.download_dir`). Sin ella, empieza en
   la carpeta del daemon (`daemon.download_dir`), si está definida, si no en la carpeta Descargas del sistema.
-- **Turbo**: varias conexiones a la vez, reanudable (`kget -a`). Activado por defecto.
+- **Turbo** (amarillo): varias conexiones a la vez, reanudable (`kget -a`). Activado por defecto.
+- **Hyper** (violeta): al menos 16 conexiones, ocupadas hasta el final del archivo (`kget --hyper`). Más rápido en
+  servidores que limitan cada conexión. Activar uno desactiva el otro; un clic en el activo lo desactiva.
 - **Verify** (activado por defecto): comprueba el SHA-256 del archivo al terminar. Sin un checksum esperado, solo se
   calculan los archivos ISO. Activado, muestra un campo **SHA256** para el checksum esperado, y una diferencia hace
   fallar la descarga y borra el archivo, también en FTP y SFTP.
@@ -123,7 +125,7 @@ La fila bajo el campo define la descarga:
 
 <!-- SCREENSHOT: desktop-cards.png: cards in several states (downloading with the speed graph, completed with SHA256, failed with its error) -->
 
-Cada descarga es una tarjeta con su nombre, su tipo (TORRENT, ISO, TURBO), su estado y su enlace. Una descarga en
+Cada descarga es una tarjeta con su nombre, su tipo (TORRENT, ISO, TURBO, HYPER), su estado y su enlace. Una descarga en
 curso muestra la barra de progreso, el porcentaje, un pequeño gráfico de velocidad, la velocidad y el tiempo
 restante. Los botones dependen del estado:
 

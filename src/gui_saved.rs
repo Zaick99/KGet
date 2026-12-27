@@ -43,6 +43,8 @@ pub struct SavedDownload {
     pub output_path: String,
     pub filename: String,
     pub is_advanced: bool,
+    #[serde(default)]
+    pub hyper: bool,
     pub verify_integrity: bool,
     #[serde(default)]
     pub expected_sha256: Option<String>,
@@ -160,6 +162,7 @@ mod tests {
             output_path: "/downloads/a.iso".into(),
             filename: "a.iso".into(),
             is_advanced: true,
+            hyper: false,
             verify_integrity: false,
             expected_sha256: None,
             tags: vec!["linux".into()],

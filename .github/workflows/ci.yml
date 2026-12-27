@@ -107,7 +107,9 @@ jobs:
           ./scripts/build-windows-installer.ps1 -Kget target/debug/kget.exe -KgetGui target/debug/kget-gui.exe -Out installer/KGet-ci.msi
           # Same files with a higher version, to test upgrades and downgrades.
           ./scripts/build-windows-installer.ps1 -Version 9.9.9 -Kget target/debug/kget.exe -KgetGui target/debug/kget-gui.exe -Out installer/KGet-ci-9.9.9.msi
-          ./scripts/test-windows-installer.ps1 -Msi installer/KGet-ci.msi -UpgradeMsi installer/KGet-ci-9.9.9.msi -UpgradeVersion 9.9.9
+          # Another build of the same version, as 1.9.4-zaick.2 is for 1.9.4-zaick.1.
+          ./scripts/build-windows-installer.ps1 -Kget target/debug/kget.exe -KgetGui target/debug/kget-gui.exe -Out installer/KGet-ci-same.msi
+          ./scripts/test-windows-installer.ps1 -Msi installer/KGet-ci.msi -SameVersionMsi installer/KGet-ci-same.msi -UpgradeMsi installer/KGet-ci-9.9.9.msi -UpgradeVersion 9.9.9
       # The release reads the MSI's ProductCode for the winget manifest.
       - name: MSI ProductCode for winget
         if: runner.os == 'Windows'
@@ -159,9 +161,10 @@ jobs:
             echo "changed=false" >> "$GITHUB_OUTPUT"
           fi
 
-  # A real `kget update` from an older version to the latest release: a
-  # standalone kget.exe, the .msi and Scoop. Each one runs with the published
-  # old version and with this checkout built under the old version number.
+  # A real `kget update` to this fork's latest release, with this checkout built
+  # under an older version number: a standalone kget.exe and the .msi. It needs
+  # a release with the files `kget update` reads (from 1.9.4-zaick.1 on); before
+  # that there is nothing to update to, and the job says so and stops.
   windows-update:
     name: kget update (Windows, real update)
     needs: windows-update-changes
@@ -169,35 +172,53 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 45
     env:
-      # The first release with `kget update`; any later one works too.
-      OLD_VERSION: 1.9.1
+      # Any version older than the latest release.
+      OLD_VERSION: 1.9.3
     steps:
       - uses: actions/checkout@v4
+      - name: Is there a release to update to?
+        id: release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! names=$(gh api repos/Zaick99/KGet/releases/latest --jq '.assets[].name' 2> err.txt); then
+            grep -q 'HTTP 404' err.txt || { cat err.txt; exit 1; }
+            names=""
+          fi
+          if grep -q '^SHA256SUMS-.*\.txt$' <<< "$names"; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::No release that kget update can install yet: nothing was tested"
+          fi
       - uses: dtolnay/rust-toolchain@stable
+        if: steps.release.outputs.ready
       - uses: Swatinem/rust-cache@v2
+        if: steps.release.outputs.ready
       # Not in bash: its Git perl cannot configure OpenSSL.
       - name: Build this checkout as the old version
+        if: steps.release.outputs.ready
         shell: pwsh
         run: |
           $toml = Get-Content -Raw Cargo.toml
           $version = [regex] '(?m)^version = ".*"'
           $toml = $version.Replace($toml, "version = `"$env:OLD_VERSION`"", 1)
           [IO.File]::WriteAllText("$PWD/Cargo.toml", $toml)
-          cargo build --bin kget
+          cargo build --features gui --bin kget --bin kget-gui
           if ($LASTEXITCODE -ne 0) { exit 1 }
           $reported = target/debug/kget.exe --version
           if ($reported -ne "Kget $env:OLD_VERSION") { throw "kget --version printed '$reported'" }
       - name: Installer with it
+        if: steps.release.outputs.ready
         shell: pwsh
         run: |
-          $gui = Join-Path $env:RUNNER_TEMP 'kget-gui.exe'
-          Invoke-WebRequest "https://github.com/davimf721/KGet/releases/download/v$env:OLD_VERSION/kget-$env:OLD_VERSION-windows-x64-gui.exe" -OutFile $gui
-          ./scripts/build-windows-installer.ps1 -Version $env:OLD_VERSION -Kget target/debug/kget.exe -KgetGui $gui -Out installer/KGet-old.msi
+          ./scripts/build-windows-installer.ps1 -Version $env:OLD_VERSION -Kget target/debug/kget.exe -KgetGui target/debug/kget-gui.exe -Out installer/KGet-old.msi
       - name: Update to the latest release
+        if: steps.release.outputs.ready
         shell: pwsh
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: ./scripts/test-windows-update.ps1 -OldVersion $env:OLD_VERSION -Kget target/debug/kget.exe -Msi installer/KGet-old.msi
+        run: ./scripts/test-windows-update.ps1 -OldVersion $env:OLD_VERSION -Kget target/debug/kget.exe -KgetGui target/debug/kget-gui.exe -Msi installer/KGet-old.msi
 
   gui-linux:
     name: Desktop app (Linux, Ubuntu 22.04 container)
@@ -443,7 +464,7 @@ jobs:
       - name: makepkg --printsrcinfo matches .SRCINFO
         run: |
           useradd -m builder
-          cp packages/kget_*_amd64.deb out/aur/
+          cp fake/kget_*_amd64.deb out/aur/
           chown -R builder out/aur
           su builder -c 'cd out/aur && makepkg --printsrcinfo' > srcinfo
           diff -u out/aur/.SRCINFO srcinfo
