@@ -7,11 +7,12 @@
 **A fork of [davimf721/KGet](https://github.com/davimf721/KGet) that fixes torrents stalling or running one at a time.**<br>
 Same app, same features: one place for files, videos, torrents and AI models, with a repaired torrent engine.
 
-[![Latest release](https://img.shields.io/github/v/release/Zaick99/KGet)](https://github.com/Zaick99/KGet/releases/latest)
-[![macOS 13+](https://img.shields.io/badge/macOS-13%2B%20%C2%B7%20Apple%20Silicon-lightgrey)](https://github.com/Zaick99/KGet/releases/latest)
-[![MIT License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+<a href="https://github.com/Zaick99/KGet/releases/latest"><img src="assets/readme/badge-release.svg" height="28" alt="Release 1.9.3"></a>
+<a href="https://github.com/Zaick99/KGet/releases/latest"><img src="assets/readme/badge-macos.svg" height="28" alt="macOS 13 or later, Apple Silicon"></a>
+<a href="LICENSE"><img src="assets/readme/badge-license.svg" height="28" alt="MIT license"></a>
 
-[**Download for macOS (.dmg)**](https://github.com/Zaick99/KGet/releases/latest)
+<a href="https://github.com/Zaick99/KGet/releases/latest"><img src="assets/readme/badge-download.svg" height="28" alt="Download for macOS"></a>
+<a href="CHANGELOG.md"><img src="assets/readme/badge-changelog.svg" height="28" alt="Changelog"></a>
 
 </div>
 
