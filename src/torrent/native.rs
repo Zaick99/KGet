@@ -1175,12 +1175,9 @@ mod tests {
             .unwrap()
     }
 
-    /// The only peer with the file list waits behind 128 mute ones, which is
-    /// every slot librqbit has. With the 150 s of a download this took minutes.
-    #[tokio::test(flavor = "multi_thread")]
-    async fn a_magnet_gets_its_file_list_from_behind_mute_peers() {
-        let shared = tempfile::tempdir().unwrap();
-        let file = shared.path().join("free.bin");
+    /// A session that has the whole of a small file, and its torrent.
+    async fn seeder(dir: &std::path::Path) -> (Arc<Session>, Vec<u8>, String) {
+        let file = dir.join("free.bin");
         std::fs::write(&file, vec![7u8; 100_000]).unwrap();
         let torrent = librqbit::create_torrent(
             &file,
@@ -1190,24 +1187,39 @@ mod tests {
         .await
         .unwrap();
         let hash = torrent.info_hash().as_string();
-        let seeder = local_session(shared.path()).await;
+        let bytes = torrent.as_bytes().unwrap().to_vec();
+        let session = local_session(dir).await;
+        let handle = add(&session, bytes.clone(), dir, Vec::new()).await;
+        handle.wait_until_completed().await.unwrap();
+        (session, bytes, hash)
+    }
+
+    async fn add(
+        session: &Arc<Session>,
+        torrent: Vec<u8>,
+        dir: &std::path::Path,
+        peers: Vec<std::net::SocketAddr>,
+    ) -> Arc<librqbit::ManagedTorrent> {
         let opts = AddTorrentOptions {
             overwrite: true,
-            output_folder: Some(shared.path().to_string_lossy().into_owned()),
+            output_folder: Some(dir.to_string_lossy().into_owned()),
+            initial_peers: Some(peers),
             ..Default::default()
         };
-        seeder
-            .add_torrent(
-                AddTorrent::from_bytes(torrent.as_bytes().unwrap()),
-                Some(opts),
-            )
+        session
+            .add_torrent(AddTorrent::from_bytes(torrent), Some(opts))
             .await
             .unwrap()
             .into_handle()
             .unwrap()
-            .wait_until_completed()
-            .await
-            .unwrap();
+    }
+
+    /// The only peer with the file list waits behind 128 mute ones, which is
+    /// every slot librqbit has. With the 150 s of a download this took minutes.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_magnet_gets_its_file_list_from_behind_mute_peers() {
+        let shared = tempfile::tempdir().unwrap();
+        let (seeder, _, hash) = seeder(shared.path()).await;
 
         let mute = mute_peers(128).await;
         let mut ports: Vec<u16> = mute
@@ -1234,6 +1246,113 @@ mod tests {
         );
         session.stop().await;
         seeder.stop().await;
+    }
+
+    /// A peer that takes an encrypted connection and then waits in silence,
+    /// but has everything for those who come without encryption.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_peer_silent_to_encryption_is_tried_without() {
+        let shared = tempfile::tempdir().unwrap();
+        let (seeder, torrent, _) = seeder(shared.path()).await;
+        let target = seeder.listen_addr().unwrap();
+        let peer = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = peer.local_addr().unwrap();
+        tokio::spawn(async move {
+            let mut silent = Vec::new();
+            loop {
+                let (mut stream, _) = peer.accept().await.unwrap();
+                let mut start = [0u8; 20];
+                let mut len = 0;
+                while len < start.len() {
+                    len = stream.peek(&mut start).await.unwrap();
+                }
+                if &start == b"\x13BitTorrent protocol" {
+                    tokio::spawn(async move {
+                        let mut to = tokio::net::TcpStream::connect(target).await.unwrap();
+                        let _ = tokio::io::copy_bidirectional(&mut stream, &mut to).await;
+                    });
+                } else {
+                    silent.push(stream);
+                }
+            }
+        });
+
+        let dir = tempfile::tempdir().unwrap();
+        let session = local_session(dir.path()).await;
+        let handle = add(&session, torrent, dir.path(), vec![addr]).await;
+        tokio::time::timeout(Duration::from_secs(30), handle.wait_until_completed())
+            .await
+            .expect("the peer was not tried without encryption")
+            .unwrap();
+        assert_eq!(
+            std::fs::read(dir.path().join("free.bin")).unwrap(),
+            vec![7u8; 100_000]
+        );
+        session.stop().await;
+        seeder.stop().await;
+    }
+
+    /// Every unchoke makes us send our requests again: a peer that does only
+    /// that must be dropped, not answered for ever.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_peer_that_chokes_in_a_loop_is_dropped() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let shared = tempfile::tempdir().unwrap();
+        let (seeder, torrent, _) = seeder(shared.path()).await;
+        seeder.stop().await;
+        let peer = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = peer.local_addr().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let session = local_session(dir.path()).await;
+        let pieces = 100_000usize.div_ceil(
+            librqbit::torrent_from_bytes(&torrent)
+                .unwrap()
+                .info
+                .data
+                .piece_length as usize,
+        );
+        let _handle = add(&session, torrent, dir.path(), vec![addr]).await;
+
+        let looping = async {
+            let mut hello = [0u8; 68];
+            let mut stream = loop {
+                let (mut stream, _) = peer.accept().await.unwrap();
+                stream.read_exact(&mut hello).await.unwrap();
+                if hello[0] == 19 {
+                    break stream;
+                }
+            };
+            hello[20..28].fill(0); // no extensions
+            hello[48..].fill(b'x'); // our own peer id
+            stream.write_all(&hello).await.unwrap();
+            let bitfield = pieces.div_ceil(8);
+            let mut start = (bitfield as u32 + 1).to_be_bytes().to_vec();
+            start.push(5);
+            for byte in 0..bitfield {
+                let bits = (pieces - byte * 8).min(8);
+                start.push(0xFFu8 << (8 - bits));
+            }
+            start.extend([0, 0, 0, 1, 1]);
+            stream.write_all(&start).await.unwrap();
+            let (mut read, mut write) = stream.split();
+            let mut sink = tokio::io::sink();
+            let drain = tokio::io::copy(&mut read, &mut sink);
+            let choke = async {
+                // Slow enough for the requests to be out before each choke.
+                while write
+                    .write_all(&[0, 0, 0, 1, 0, 0, 0, 0, 1, 1])
+                    .await
+                    .is_ok()
+                {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+            };
+            tokio::select! { _ = drain => {}, _ = choke => {} }
+        };
+        tokio::time::timeout(Duration::from_secs(20), looping)
+            .await
+            .expect("the peer is still connected");
+        session.stop().await;
     }
 
     /// With nobody to ask, a magnet ends with an error instead of staying at

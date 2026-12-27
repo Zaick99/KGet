@@ -117,8 +117,9 @@ pub(crate) async fn with_timeout<T>(
 /// connection slot for that long.
 pub(crate) const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// KGet: longest wait for the peer to agree on an encryption key.
-const ENCRYPTION_TIMEOUT: Duration = Duration::from_secs(8);
+/// KGet: longest wait for the peer to agree on an encryption key. Short, since
+/// a peer that says nothing is then tried again without encryption.
+const ENCRYPTION_TIMEOUT: Duration = Duration::from_secs(5);
 
 struct ManagePeerArgs {
     handshake_supports_extended: bool,
@@ -237,8 +238,9 @@ impl<H: PeerConnectionHandler> PeerConnection<H> {
         let (mut ckind, read, write) = connect().await?;
         self.handler.on_connected(now.elapsed());
 
-        // KGet: encrypted if the peer can, else again without encryption. One
-        // that does not answer at all would not answer that either.
+        // KGet: encrypted if the peer can, else again without encryption. Some
+        // peers close the connection when they don't understand the request,
+        // others wait in silence for a handshake they know.
         let encrypted = with_timeout(
             "negotiating encryption",
             rwtimeout.min(ENCRYPTION_TIMEOUT),
@@ -247,7 +249,6 @@ impl<H: PeerConnectionHandler> PeerConnection<H> {
         .await;
         let (mut read, mut write) = match encrypted {
             Ok(streams) => streams,
-            Err(e @ Error::Timeout(_)) => return Err(e),
             Err(e) => {
                 debug!(addr=?self.addr, "no encryption, connecting again without: {e:#}");
                 let (kind, read, write) = connect().await?;

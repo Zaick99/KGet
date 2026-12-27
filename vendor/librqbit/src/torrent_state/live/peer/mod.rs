@@ -353,8 +353,12 @@ impl LivePeerState {
 
     /// KGet: a peer that chokes us discards our requests (BEP 3), so once it
     /// unchokes us they must be sent again, in order. A peer that kept them
-    /// may then send a chunk twice, which is tolerated.
-    pub fn resend_inflight_requests(&mut self) {
+    /// may then send a chunk twice, which is tolerated. Sends nothing and
+    /// returns `None` if there are more than `budget`, else how many were sent.
+    pub fn resend_inflight_requests(&mut self, budget: usize) -> Option<usize> {
+        if self.inflight_requests.len() > budget {
+            return None;
+        }
         let mut requests: Vec<_> = self.inflight_requests.iter().copied().collect();
         requests.sort_unstable_by_key(|r| (r.piece_index.get(), r.offset));
         for req in requests {
@@ -365,6 +369,7 @@ impl LivePeerState {
             })));
             self.late_cancelled_request_tolerance += 1;
         }
+        Some(self.inflight_requests.len())
     }
 
     /// KGet: forgets the requests a peer that chokes us has discarded.

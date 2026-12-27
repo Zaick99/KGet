@@ -1002,12 +1002,21 @@ const CHOKED_PIECES_TIMEOUT: Duration = Duration::from_secs(10);
 /// any data before we disconnect it.
 const UNANSWERED_REQUESTS_TIMEOUT: Duration = Duration::from_secs(20);
 
+/// KGet: requests we send again to one peer after unchokes. Without a limit, a
+/// peer that chokes and unchokes in a loop makes us queue them without end.
+const RESEND_BUDGET: usize = 8 * DEFAULT_PEER_REQUEST_WINDOW;
+
+/// KGet: every chunk that arrives allows this many more, up to the limit.
+const RESENDS_PER_CHUNK: usize = 16;
+
 struct PeerFlowControl {
     i_am_choked: bool,
     request_window: usize,
     /// KGet: the last time we were choked or unchoked, got a chunk, or sent a
     /// request with no other outstanding.
     last_progress: Instant,
+    /// KGet: how many requests may still be sent again.
+    resend_budget: usize,
 }
 
 impl Default for PeerFlowControl {
@@ -1016,6 +1025,7 @@ impl Default for PeerFlowControl {
             i_am_choked: true,
             request_window: DEFAULT_PEER_REQUEST_WINDOW,
             last_progress: Instant::now(),
+            resend_budget: RESEND_BUDGET,
         }
     }
 }
@@ -1076,7 +1086,7 @@ impl PeerConnectionHandler for &'_ PeerHandler {
                 .on_bitfield(b.clone_to_owned(None))
                 .context("on_bitfield")?,
             Message::Choke => self.on_i_am_choked(),
-            Message::Unchoke => self.on_i_am_unchoked(),
+            Message::Unchoke => self.on_i_am_unchoked()?,
             Message::Interested => self.on_peer_interested(),
             Message::Piece(piece) => self
                 .on_received_piece(piece)
@@ -1834,21 +1844,27 @@ impl PeerHandler {
         self.state.peers.mark_peer_interested(self.addr, true);
     }
 
-    fn on_i_am_unchoked(&self) {
+    fn on_i_am_unchoked(&self) -> anyhow::Result<()> {
         trace!("we are unchoked");
-        let was_choked = {
+        let (was_choked, budget) = {
             let mut flow = self.lock_flow_control("i_am_choked = false");
             flow.last_progress = Instant::now();
-            std::mem::replace(&mut flow.i_am_choked, false)
+            let was_choked = std::mem::replace(&mut flow.i_am_choked, false);
+            (was_choked, flow.resend_budget)
         };
         if was_choked {
-            self.state
+            let resent = self
+                .state
                 .peers
                 .with_live_mut(self.addr, "resend_inflight_requests", |live| {
-                    live.resend_inflight_requests()
-                });
+                    live.resend_inflight_requests(budget)
+                })
+                .unwrap_or(Some(0))
+                .context("peer keeps choking and unchoking us without sending data")?;
+            self.lock_flow_control("resend_budget").resend_budget -= resent;
         }
         self.notify_request_slots_changed();
+        Ok(())
     }
 
     async fn on_received_piece(&self, piece: Piece<ByteBuf<'_>>) -> anyhow::Result<()> {
@@ -1897,6 +1913,11 @@ impl PeerHandler {
 
         if !should_process {
             return Ok(());
+        }
+
+        {
+            let mut flow = self.lock_flow_control("resend_budget");
+            flow.resend_budget = (flow.resend_budget + RESENDS_PER_CHUNK).min(RESEND_BUDGET);
         }
 
         // This one is used to calculate download speed.

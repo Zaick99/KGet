@@ -18,9 +18,10 @@ of it by dropping the peers, which were then retried later and later.
 All changes are marked with `KGet:` in the source.
 
 - `mse.rs` (new), `peer_connection.rs`: outgoing connections use Message Stream Encryption (RC4); a peer that does not
-  support it is connected again without. Incoming connections are accepted only without encryption, as before.
+  support it, or says nothing for 5 seconds, is connected again without. Incoming connections are accepted only without encryption, as before.
 - `torrent_state/live/mod.rs`, `torrent_state/live/peer/mod.rs`
-  - after an unchoke, the requests still outstanding are sent again;
+  - after an unchoke, the requests still outstanding are sent again; a peer that chokes and unchokes us over and over
+    without sending data is disconnected;
   - a peer that chokes us for 10 seconds gives its pieces back to the queue, and stays connected;
   - a peer that does not choke us but sends nothing we asked for in 20 seconds is disconnected;
   - chunks are no longer requested for a piece that now belongs to another peer.
